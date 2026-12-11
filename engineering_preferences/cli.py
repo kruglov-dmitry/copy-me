@@ -80,6 +80,7 @@ def main(argv=None):
     parser.add_argument("--config", type=Path, default=Path("evidence.yml"))
     commands = parser.add_subparsers(dest="command", required=True)
     collection = commands.add_parser("collect", help="Collect GitHub PR or local commit evidence")
+    collection.add_argument("--repository", help="Collect only this configured GitHub repository")
     collection.add_argument("--max-prs", type=positive, help="Limit PRs per repository")
     collection.add_argument("--resume", action="store_true", help="Reuse unchanged, fully collected PRs")
     collection.add_argument("--workers", type=positive, default=1, help="Concurrent PR collectors")
@@ -106,7 +107,13 @@ def main(argv=None):
         with closing(connect(database_path)) as database:
             if args.command == "collect":
                 github = GitHub()
-                for repository in config["repositories"]:
+                repositories = config["repositories"]
+                if args.repository:
+                    repository = args.repository.lower()
+                    if repository not in repositories:
+                        raise ValueError("The selected repository must be listed in the configuration.")
+                    repositories = [repository]
+                for repository in repositories:
                     count = collect(
                         database, github, repository, args.max_prs,
                         resume=args.resume, workers=args.workers,
@@ -115,7 +122,7 @@ def main(argv=None):
                 emails = person_config(config, args.person).get("emails", []) if args.person else []
                 if args.person and config["local_repositories"] and not emails:
                     raise ValueError("Local Git collection by person requires Git author emails.")
-                for path in config["local_repositories"]:
+                for path in ([] if args.repository else config["local_repositories"]):
                     count = collect_local(database, path, emails, args.max_commits)
                     print(f"{path.name}: collected {count} local commits")
                 return 0

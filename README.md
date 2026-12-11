@@ -31,15 +31,22 @@ PR discussions require GitHub collection.
 
 ## Local HTML dashboard
 
-To render a curated dashboard, create a local folder with a `principles.json`
+Render an HTML dashboard directly from the analysis output and the same SQLite database:
+
+```sh
+python -m engineering_preferences.dashboard --analysis analysis.json --folder ./my-report
+```
+
+For a hand-curated dashboard, create a local folder with a `principles.json`
 array. Each entry has `title`, `classification`, `principle`, `rationale`,
 `applicability`, `exceptions`, `guidance`, and `evidence`. Each evidence entry
-is an array containing the PR number, GitHub comment or review ID, and a short
-explanation of what the evidence supports.
+is an array containing the GitHub repository, PR number, comment or review ID,
+and a short explanation of what the evidence supports. Add observations from
+other repositories to the same principle when they support or qualify it.
 
 ```sh
 python -m engineering_preferences.dashboard --folder ./my-report \
-  --repository owner/repository --person "Engineer Name"
+  --person "Engineer Name"
 ```
 
 Open the resulting `index.html`. The report includes excerpts from the evidence
