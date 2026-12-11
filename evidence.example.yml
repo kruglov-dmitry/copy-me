@@ -1,0 +1,11 @@
+repositories:
+  - owner/repository
+database: evidence.sqlite3
+people:
+  engineer:
+    github: [current-handle, previous-handle]
+    emails: [engineer@example.com]
+model:
+  id: provider/model-version
+  command: [python, -m, engineering_preferences.model_adapter]
+  authorized_for_repository_data: false
