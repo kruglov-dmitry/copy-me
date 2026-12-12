@@ -13,3 +13,25 @@ model:
   id: provider/model-version
   command: [python, -m, engineering_preferences.model_adapter]
   authorized_for_repository_data: false
+
+# Alternative: replace the model block above to use an authenticated Claude Code CLI.
+# Set authorized_for_repository_data to true only if this account is approved
+# to process the selected repositories' comments, commits, and diffs.
+# https://code.claude.com/docs/en/cli-reference
+# model:
+#   id: claude-opus-5-5
+#   command:
+#     - claude
+#     - --print
+#     - --model
+#     - claude-opus-5-5
+#     - --output-format
+#     - text
+#     - --tools
+#     - ""
+#     - --disallowedTools
+#     - "mcp__*"
+#     - --no-session-persistence
+#     - --system-prompt
+#     - "Follow the instructions in the input JSON. Return only the requested JSON object, without Markdown fences or commentary."
+#   authorized_for_repository_data: false
