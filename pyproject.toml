@@ -11,3 +11,6 @@ engineering-preferences = "engineering_preferences.cli:main"
 [build-system]
 requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
+
+[tool.setuptools.package-data]
+engineering_preferences = ["universe_web/*", "universe_web/assets/*", "profile_assets/*.css", "profile_assets/icons/*.svg", "profile_assets/fonts/*"]

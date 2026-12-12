@@ -6,114 +6,26 @@ from contextlib import closing
 from html import escape
 import json
 import re
+import shutil
 from pathlib import Path
 import sqlite3
 from urllib.parse import urlsplit
 
 
-STYLE = """
-:root {
-  color-scheme: dark;
-  --canvas: #211a1b;
-  --panel: #302526;
-  --surface: #271f20;
-  --line: #604842;
-  --text: #f4e3cc;
-  --muted: #d3bca7;
-  --amber: #ffc184;
-  --mint: #a9d8b8;
-  font: 16px/1.65 ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
-  color: var(--text);
-  background: var(--canvas);
+ASSETS = Path(__file__).with_name("profile_assets")
+CARD_STYLES = {
+    "keep changes small": ("Delivery", "delivery"),
+    "reuse existing": ("Reuse", "reuse"),
+    "test the behavior": ("Testing", "testing"),
+    "trace less common": ("Correctness", "correctness"),
+    "check the effect": ("Compatibility", "compatibility"),
+    "match the investment": ("Scope", "scope"),
+    "make operational": ("Operations", "operations"),
+    "make intent": ("Readability", "readability"),
+    "keep the evidence": ("Evidence", "evidence"),
+    "keep processing": ("Architecture", "architecture"),
+    "optimize according": ("Performance", "performance"),
 }
-* { box-sizing: border-box; }
-body {
-  margin: 0;
-  background: radial-gradient(ellipse at 18% 0%, #432a29 0, transparent 38rem),
-    radial-gradient(#4b3633 1px, transparent 1px) 0 0 / 16px 16px;
-}
-.wrap { width: min(100% - 3rem, 68rem); margin-inline: auto; }
-header { padding: clamp(2rem, 6vw, 4.5rem) 0 1rem; }
-.terminal {
-  border: 2px solid var(--line);
-  background: var(--surface);
-  box-shadow: 6px 6px 0 #161113;
-}
-.terminal-bar {
-  display: flex;
-  align-items: center;
-  gap: .75rem;
-  padding: .5rem 1rem;
-  border-bottom: 2px solid var(--line);
-  background: #3c2d2b;
-  color: var(--muted);
-  font-size: .82rem;
-}
-.terminal-lights {
-  width: 7px;
-  height: 7px;
-  margin-right: 22px;
-  flex: none;
-  background: #e58b78;
-  box-shadow: 11px 0 #ffc184, 22px 0 #a9d8b8;
-}
-.terminal-body { padding: clamp(1.15rem, 4vw, 2.8rem); }
-.prompt { display: flex; align-items: baseline; gap: .65rem; color: var(--mint); }
-.prompt p { margin: 0; }
-h1, h2, h3 { line-height: 1.24; overflow-wrap: anywhere; }
-h1 { margin: .55rem 0 0; font-size: clamp(1.75rem, 4.9vw, 3.55rem); letter-spacing: -.055em; }
-h2 { margin: 0 0 .75rem; font-size: clamp(1.13rem, 3vw, 1.45rem); }
-h3 { margin: 1rem 0 .45rem; color: var(--amber); font-size: 1rem; }
-main { padding: 1rem 0 3rem; }
-a { color: var(--mint); text-underline-offset: .22em; overflow-wrap: anywhere; }
-a:hover { color: var(--amber); }
-a:focus-visible, summary:focus-visible { outline: 2px dashed var(--amber); outline-offset: 4px; }
-nav { margin: 1.5rem 0 2rem; }
-nav ul { list-style: none; padding: 0; margin: 0; }
-nav li { margin: .25rem 0; }
-nav a::before { content: "> "; color: var(--amber); }
-article, .panel, nav {
-  background: var(--panel);
-  border: 2px solid var(--line);
-  box-shadow: 4px 4px 0 #161113;
-  padding: clamp(1rem, 3vw, 1.55rem);
-  margin: 1rem 0;
-}
-article[id] { border-left-color: var(--amber); }
-article > p:first-of-type { margin-top: .5rem; }
-dt { color: var(--amber); font-weight: 700; }
-dd { margin: 0 0 .8rem; }
-li { margin-block: .35rem; }
-pre {
-  margin: .7rem 0;
-  padding: .85rem 1rem;
-  border: 1px solid var(--line);
-  background: #211a1b;
-  color: var(--text);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font: inherit;
-  font-size: .9rem;
-  tab-size: 4;
-}
-code { color: var(--mint); overflow-wrap: anywhere; }
-summary { cursor: pointer; color: var(--amber); }
-details[open] > summary { margin-bottom: .75rem; }
-.classification {
-  display: inline-block;
-  margin: 0;
-  padding: .1rem .5rem;
-  border: 1px solid #6c5549;
-  color: var(--muted);
-  font-size: .82rem;
-}
-:target { scroll-margin-top: 1rem; outline: 2px solid var(--mint); outline-offset: 3px; }
-@media (max-width: 36rem) {
-  .wrap { width: calc(100% - 1.6rem); }
-  .terminal-bar { padding-inline: .75rem; }
-  article, .panel, nav { box-shadow: 3px 3px 0 #161113; }
-}
-"""
 
 
 def text(value):
@@ -127,16 +39,27 @@ def github_link(url, label):
     return text(label)
 
 
-def page(title, intro, content):
+def page(title, intro, content, asset_prefix="", profile_summary=None):
+    if profile_summary is None:
+        heading = f'{intro}<h1>{text(title)}</h1>'
+        layout = "wrap entry"
+    else:
+        heading = (
+            '<div class="profile-intro"><img class="avatar" src="assets/icons/avatar.svg" '
+            'alt="" width="72" height="72"><div>'
+            f'<h1>{text(title)}</h1><p class="subtitle">Engineering principles</p>'
+            f'<p class="profile-meta">{text(profile_summary)}</p></div></div>'
+        )
+        layout = "wrap"
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{text(title)}</title><style>{STYLE}</style></head>
-<body><header><div class="wrap terminal">
-<div class="terminal-bar"><span class="terminal-lights" aria-hidden="true"></span>copy-me / evidence</div>
-<div class="terminal-body"><div class="prompt"><span aria-hidden="true">$</span>{intro}</div>
-<h1>{text(title)}</h1></div></div></header>
-<main class="wrap">{content}</main></body></html>
+<title>{text(title)} | Engineering profile</title>
+<link rel="stylesheet" href="{asset_prefix}assets/profile.css"></head>
+<body><header class="site-header"><div class="wrap topline">
+<span class="wordmark"><span aria-hidden="true">▣</span> copy-me</span>
+<small>Engineering profile</small></div></header>
+<main class="{layout}">{heading}{content}</main></body></html>
 """
 
 
@@ -201,8 +124,8 @@ def evidence_page(pr, references, repository):
     )
     if other:
         content += f'<details class="panel"><summary>Other PR discussion ({len(other)})</summary>{"".join(other)}</details>'
-    intro = f'<a href="../../../index.html">All principles</a> · {text(repository)}'
-    return page(f'PR #{number} · {pull["title"]}', intro, content)
+    intro = f'<p class="breadcrumb"><a href="../../../index.html">Engineering profile</a> · {text(repository)}</p>'
+    return page(f'PR #{number} · {pull["title"]}', intro, content, "../../../")
 
 
 def evidence_reference(entry, default_repository):
@@ -255,10 +178,25 @@ def build(db, repository, folder, person, analysis=None):
         principles = principles_from_analysis(analysis)
     references = defaultdict(set)
     navigation = []
-    cards = []
+    detail_pages = {}
     for index, principle in enumerate(principles, 1):
-        title = text(principle["title"])
-        navigation.append(f'<li><a href="#principle-{index}">{title}</a></li>')
+        title = principle["title"]
+        conclusion = text(principle["principle"])
+        filename = f"principle-{index}.html"
+        category, icon = next(
+            (style for prefix, style in CARD_STYLES.items() if title.casefold().startswith(prefix)),
+            ("Engineering", "default"),
+        )
+        navigation.append(
+            f'<li><a class="skill-card" href="principles/{filename}">'
+            f'<div class="icon-slot"><img class="card-icon" src="assets/icons/{icon}.svg" '
+            'alt="" width="32" height="32"></div>'
+            '<div class="card-content">'
+            f'<div class="card-meta"><span class="card-category">{category}</span>'
+            f'<span class="card-number" aria-hidden="true">{index:02d}</span></div>'
+            f'<h3>{text(title)}</h3><p class="conclusion">{conclusion}</p>'
+            '<span class="card-arrow" aria-hidden="true">→</span></div></a></li>'
+        )
         fields = "".join(
             f"<dt>{label}</dt><dd>{text(principle[key])}</dd>"
             for label, key in [
@@ -278,14 +216,16 @@ def build(db, repository, folder, person, analysis=None):
             anchor = "pr-description" if comment_id is None else f"comment-{comment_id}"
             detail = f" · {text(description)}" if description else ""
             links.append(
-                f'<li><a href="evidence/{text(source)}/pr-{number}.html#{anchor}">'
+                f'<li><a href="../evidence/{text(source)}/pr-{number}.html#{anchor}">'
                 f'{text(source)} #{number}</a>{detail}</li>'
             )
-        cards.append(
-            f'<article id="principle-{index}"><h2>{title}</h2>'
+        detail_pages[filename] = page(
+            title,
+            '<p class="breadcrumb"><a href="../index.html">← Back to profile</a></p>',
             f'<p class="classification">{text(principle["classification"])}</p>'
-            f'<p>{text(principle["principle"])}</p><dl>{fields}</dl>'
-            f'<h3>Supporting evidence</h3><ul>{"".join(links)}</ul></article>'
+            f'<p>{conclusion}</p><dl>{fields}</dl>'
+            f'<h2>Supporting evidence</h2><ul>{"".join(links)}</ul>',
+            "../",
         )
 
     pages = {
@@ -296,19 +236,41 @@ def build(db, repository, folder, person, analysis=None):
         evidence = folder / "evidence" / source
         evidence.mkdir(parents=True, exist_ok=True)
         (evidence / f"pr-{number}.html").write_text(document, encoding="utf-8")
-    sources = ", ".join(sorted({source for source, _ in references}))
-    about = (
-        f'<p>Draft principles for human review, consolidated across {text(person)}’s '
-        f'GitHub review discussions in <code>{text(sources)}</code>.</p>'
-        if sources else '<p>No evidence-backed principles were generated.</p>'
+    sources = sorted({source for source, _ in references})
+    repository_items = "".join(
+        f'<li>{github_link(f"https://github.com/{source}", source)}</li>' for source in sources
     )
-    content = f'{about}<nav aria-label="Principles"><ul>{"".join(navigation)}</ul></nav>{"".join(cards)}'
-    folder.mkdir(parents=True, exist_ok=True)
+    map_link = (
+        '<a href="universe/index.html">Engineering Universe ↗</a>'
+        if (folder / "universe" / "index.html").is_file() else ""
+    )
+    principle_list = (
+        f'<ul class="skill-grid">{"".join(navigation)}</ul>'
+        if navigation else '<p>No principles available.</p>'
+    )
+    repository_list = (
+        f'<ul class="repository-list">{repository_items}</ul>'
+        if sources else '<p>No repositories cited.</p>'
+    )
+    content = (
+        '<section aria-labelledby="principles"><div class="section-head">'
+        f'<h2 id="principles">Principles</h2>{map_link}</div>{principle_list}</section>'
+        '<section class="repositories" aria-labelledby="repositories">'
+        f'<div class="section-head"><h2 id="repositories">Repositories</h2></div>{repository_list}</section>'
+    )
+    count = len(principles)
+    summary = f'{count} {"principle" if count == 1 else "principles"}'
+    if sources:
+        summary += f' · {len(sources)} {"repository" if len(sources) == 1 else "repositories"}'
+    detail_folder = folder / "principles"
+    detail_folder.mkdir(parents=True, exist_ok=True)
+    for filename, document in detail_pages.items():
+        (detail_folder / filename).write_text(document, encoding="utf-8")
+    shutil.copytree(ASSETS, folder / "assets", dirs_exist_ok=True)
     (folder / "index.html").write_text(
-        page(f"{person} · Engineering principles", "<p>Engineering profile</p>", content),
-        encoding="utf-8",
+        page(person, "", content, profile_summary=summary), encoding="utf-8"
     )
-    print(f"Generated {len(cards)} principles with {len(pages)} evidence pages.")
+    print(f"Generated {len(detail_pages)} principle pages with {len(pages)} evidence pages.")
 
 
 def main():

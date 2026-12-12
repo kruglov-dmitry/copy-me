@@ -52,3 +52,15 @@ python -m engineering_preferences.dashboard --folder ./my-report \
 Open the resulting `index.html`. The report includes excerpts from the evidence
 database. Store generated reports and their curated inputs locally when they
 contain private repository evidence.
+
+## Engineering Universe
+
+Generate an interactive map from the first seven curated principles:
+
+```sh
+python -m engineering_preferences.universe --folder ./my-report --person "Engineer Name"
+```
+
+Open `my-report/universe/index.html`. Export or move the entire report folder
+to preserve links to the list view and local evidence pages. The exported
+`data.json` is also embedded in the HTML so a local file needs no web server.

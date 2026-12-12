@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Engineering Universe</title>
+  <link rel="stylesheet" href="universe.css">
+  <script src="universe.js" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <div><p class="eyebrow">ENGINEERING PROFILE / __PERSON__</p><h1>Engineering Universe</h1></div>
+    <a class="report-link" href="../index.html">List view <span aria-hidden="true">↗</span></a>
+  </header>
+  <main class="layout">
+    <section class="atlas" aria-labelledby="map-title">
+      <div class="atlas-header"><h2 id="map-title">Relationship map</h2><span id="map-count"></span></div>
+      <div class="viewport" id="viewport" tabindex="0" aria-label="Engineering map. Use arrow keys to pan and plus or minus to zoom.">
+        <div class="starfield" aria-hidden="true"></div>
+        <img class="planet" src="assets/planet.svg" alt="">
+        <img class="terrain" src="assets/terrain.svg" alt="">
+        <svg id="map" viewBox="0 0 900 640" role="group" aria-label="Engineering categories">
+          <g id="scene">
+            <g id="edges"></g>
+            <image href="assets/observatory.svg" x="416" y="256" width="68" height="61" class="observatory" aria-hidden="true"></image>
+            <text x="450" y="344" class="hub">THE OBSERVATORY</text>
+            <g id="nodes"></g>
+          </g>
+        </svg>
+        <div class="controls" aria-label="Map controls">
+          <button type="button" id="zoom-in" aria-label="Zoom in">+</button>
+          <button type="button" id="zoom-out" aria-label="Zoom out">−</button>
+          <button type="button" id="reset">Reset</button>
+        </div>
+      </div>
+      <p class="map-key"><span aria-hidden="true">┄┄</span> Linked by shared PRs or a documented theme. Drag to pan.</p>
+    </section>
+    <aside class="detail" aria-labelledby="detail-title">
+      <div class="atlas-header"><h2 id="detail-title">Field notes</h2></div>
+      <div id="detail" class="detail-body"></div>
+    </aside>
+  </main>
+  <script id="universe-data" type="application/json">__DATA__</script>
+</body>
+</html>
