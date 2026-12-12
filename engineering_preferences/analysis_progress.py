@@ -10,7 +10,8 @@ class AnalysisProgress:
         self.stream = sys.stderr
         self.interactive = self.stream.isatty()
         self.started = self.last = monotonic()
-        self.contexts = self.requests = self.hits = 0
+        self.contexts = self.requests = self.hits = self.observations = 0
+        self.total = None
 
     def __enter__(self):
         scope = f"up to {self.limit} contexts" if self.limit else "all matching contexts"
@@ -24,8 +25,9 @@ class AnalysisProgress:
         now = monotonic()
         if not (force or self.interactive or now - self.last >= 10):
             return
-        stats = (f"{self.contexts} contexts complete · {self.requests} model calls · "
-                 f"{self.hits} cache hits · {now - self.started:.0f}s")
+        completed = f"{self.contexts}/{self.total}" if self.total is not None else str(self.contexts)
+        stats = (f"{completed} contexts complete · {self.observations} observations · "
+                 f"{self.requests} model calls · {self.hits} cache hits · {now - self.started:.0f}s")
         line = f"{message} · {stats}"
         if self.interactive:
             print(f"\r{line}\033[K", end="\n" if final else "", file=self.stream, flush=True)
@@ -42,8 +44,13 @@ class AnalysisProgress:
         current = f" context {self.contexts + 1}" if stage != "Synthesis" else ""
         self.show(f"{stage}{current} · {status}", force=stage == "Synthesis" or self.requests + self.hits == 1)
 
-    def complete_context(self):
+    def set_total(self, total):
+        self.total = total
+        self.show("Evidence scan complete", force=True)
+
+    def complete_context(self, observations):
         self.contexts += 1
+        self.observations += observations
         self.show("Extracting")
 
     def synthesize(self, count):

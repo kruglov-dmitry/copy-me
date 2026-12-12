@@ -113,7 +113,7 @@ def extract_observations(db, person, model, contexts, indexed, sensitive_by_sour
             (context["pr"], comment["url"]) for comment in context["discussion"] if comment["url"]
         }
         result = extract_model_observations(db, model, context, allowed, progress)
-        progress.complete_context()
+        progress.complete_context(len(result["observations"]))
         for extracted in result["observations"]:
             evidence = [lookup[ref["pr"], ref.get("comment")] for ref in extracted["evidence"]]
             original_fragments = {
@@ -173,6 +173,7 @@ def combine_observations(db, person, config, model, limit, progress):
     selected = saved_identities(db, person, config)
     identity_values = {value for _, _, value in selected}
     sensitive = {record["id"]: sensitive_metadata(record) | identity_values for record in changes}
+    progress.set_total(sum(1 for _ in change_discussions(changes, selected, limit)))
     contexts = change_discussions(changes, selected, limit)
     count = extract_observations(
         db, person, model, contexts, indexed, sensitive, complete=limit is None, progress=progress,

@@ -18,15 +18,16 @@ class AnalysisProgressTests(unittest.TestCase):
         with closing(sqlite3.connect(":memory:")) as database:
             database.execute("CREATE TABLE model_cache (fingerprint TEXT PRIMARY KEY, payload TEXT)")
             with redirect_stderr(stream), AnalysisProgress(2) as progress:
+                progress.set_total(2)
                 with patch("engineering_preferences.analysis.subprocess.run") as run:
                     run.return_value = SimpleNamespace(stdout=json.dumps(result))
                     for _ in range(2):
                         model_call(database, model, "Prompt", {}, self.assertIsNotNone,
                                    on_request=lambda cached: progress.request("Extraction", cached))
-                        progress.complete_context()
+                        progress.complete_context(0)
                     run.assert_called_once()
                 progress.synthesize(2)
         report = stream.getvalue()
         self.assertIn("Extraction context 1 · calling model", report)
         self.assertIn("Synthesizing 2 observations", report)
-        self.assertIn("2 contexts complete · 1 model calls · 1 cache hits", report)
+        self.assertIn("2/2 contexts complete · 0 observations · 1 model calls · 1 cache hits", report)
