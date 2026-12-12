@@ -63,7 +63,8 @@ copy-me collect --provider gitlab --host gitlab.example.com
 
 Add `--repository group/subgroup/project` to select one project or
 `--max-prs 20` to try a small batch. Omit the limit to collect all available
-merge requests. Add `--resume` to reuse requests with unchanged provider
+merge requests. Both collectors show the active repository, elapsed time, and
+new, updated, unchanged, and skipped counts on stderr. Add `--resume` to reuse requests with unchanged provider
 timestamps. Run without it when you want to recheck older discussions.
 Use `copy-me --config /path/to/evidence.yml collect --provider gitlab`
 to select a config outside the current directory. Relative database paths

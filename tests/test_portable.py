@@ -63,13 +63,15 @@ class PortableWorkflow(unittest.TestCase):
                 (directory / "evidence.yml").write_text(json.dumps(data))
                 environments[name] = directory
 
-            def execute(workspace, *arguments):
+            def execute(workspace, *arguments, stderr_contains=None):
                 name = workspace if workspace != "empty" else "github"
                 command = os.environ.get(f"COPY_ME_{name.upper()}")
                 prefix = [command] if command else [sys.executable, "-m", "engineering_preferences.cli"]
                 result = subprocess.run([*prefix, *map(str, arguments)], cwd=environments[workspace],
                                         env=env, text=True, capture_output=True)
                 self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+                if stderr_contains is not None:
+                    self.assertIn(stderr_contains, result.stderr)
                 return result.stdout
 
             def calls(workspace):
@@ -78,8 +80,10 @@ class PortableWorkflow(unittest.TestCase):
             def profile(workspace):
                 return json.loads((environments[workspace] / "out" / "analysis.json").read_text())
 
-            execute("github", "collect", "--provider", "github")
-            execute("gitlab", "collect", "--provider", "gitlab")
+            execute("github", "collect", "--provider", "github", stderr_contains="1 new")
+            execute("github", "collect", "--provider", "github", "--resume", stderr_contains="1 skipped")
+            execute("gitlab", "collect", "--provider", "gitlab", stderr_contains="1 new")
+            execute("gitlab", "collect", "--provider", "gitlab", "--resume", stderr_contains="1 skipped")
             evidence = root / "evidence-bundle"
             observations = root / "observation-bundle"
             execute("gitlab", "export", evidence, "--mode", "evidence", "--person", "engineer")

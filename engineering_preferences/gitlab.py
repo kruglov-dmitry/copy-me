@@ -33,14 +33,18 @@ class GitLab:
                 return
             page += 1
 
-    def changes(self, repository, limit=None, existing=None):
+    def changes(self, repository, limit=None, existing=None, progress=None):
         project = self.get(f"projects/{quote(repository, safe='')}")
         endpoint = f"projects/{project['id']}/merge_requests"
         for index, pull in enumerate(self.pages(f"{endpoint}?order_by=updated_at&sort=desc")):
             if limit is not None and index >= limit:
                 break
             if existing and pull["iid"] in existing and existing[pull["iid"]] == pull.get("updated_at"):
+                if progress:
+                    progress("skipped", pull["iid"])
                 continue
+            if progress:
+                progress("fetching", pull["iid"])
             route = f"{endpoint}/{pull['iid']}"
             detail = self.get(route)
             discussions = list(self.pages(f"{route}/discussions"))
@@ -102,14 +106,16 @@ def normalize(mr, discussions, commits, diffs):
     }
 
 
-def collect_gitlab(database, gitlab, repository, limit, *, resume=False):
+def collect_gitlab(database, gitlab, repository, limit, *, resume=False, progress=None):
     existing = dict(database.execute(
         "SELECT number,updated_at FROM changes WHERE provider='gitlab' AND host=? AND repository=?",
         (gitlab.host, repository),
     )) if resume else None
     total = 0
-    for record in gitlab.changes(repository, limit, existing):
+    for record in gitlab.changes(repository, limit, existing, progress):
         with database:
-            save_change(database, record)
+            status = save_change(database, record)
+        if progress:
+            progress(status, record["number"])
         total += 1
     return total

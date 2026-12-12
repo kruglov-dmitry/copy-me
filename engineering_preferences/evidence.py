@@ -29,7 +29,7 @@ def connect(path):
     return database
 
 
-def collect(database, github, repository, limit, *, resume=False, workers=1):
+def collect(database, github, repository, limit, *, resume=False, workers=1, progress=None):
     existing = {}
     if resume:
         existing = dict(database.execute(
@@ -37,11 +37,14 @@ def collect(database, github, repository, limit, *, resume=False, workers=1):
             "WHERE repository = ? AND json_type(payload, '$.timeline') = 'array'",
             (repository,),
         ))
-    numbers = [
-        pull["number"] for pull in github.pulls(repository, limit)
-        if not resume or pull["number"] not in existing
-        or existing[pull["number"]] != pull.get("updated_at")
-    ]
+    numbers = []
+    for pull in github.pulls(repository, limit):
+        number = pull["number"]
+        if number in existing and existing[number] == pull.get("updated_at"):
+            if progress:
+                progress("skipped", number)
+        else:
+            numbers.append(number)
     completed = 0
     with ThreadPoolExecutor(max_workers=workers) as executor:
         for start in range(0, len(numbers), workers):
@@ -49,6 +52,8 @@ def collect(database, github, repository, limit, *, resume=False, workers=1):
             futures = {number: executor.submit(github.evidence, repository, number) for number in batch}
             failure = None
             for number, future in futures.items():
+                if progress:
+                    progress("fetching", number)
                 try:
                     payload = future.result()
                 except (ValueError, OSError) as error:
@@ -60,7 +65,9 @@ def collect(database, github, repository, limit, *, resume=False, workers=1):
                         "ON CONFLICT(repository, number) DO UPDATE SET payload=excluded.payload",
                         (repository, number, json.dumps(payload)),
                     )
-                    records.save_change(database, records.github_record(repository, payload))
+                    status = records.save_change(database, records.github_record(repository, payload))
+                if progress:
+                    progress(status, number)
                 completed += 1
             if failure is not None:
                 raise failure

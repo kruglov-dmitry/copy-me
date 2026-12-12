@@ -1,11 +1,13 @@
 """Command-line entry point."""
 
 import argparse
-from contextlib import closing
+from contextlib import closing, contextmanager
 import json
 from pathlib import Path
 import re
 import subprocess
+import sys
+from time import monotonic
 
 import yaml
 
@@ -93,6 +95,40 @@ def model_config(config):
 def write_text(path, text):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
+
+
+
+@contextmanager
+def collection_progress(scope, kind, marker):
+    stream = sys.stderr
+    interactive = stream.isatty()
+    started = last_report = monotonic()
+    stats = dict.fromkeys(("new", "updated", "unchanged", "skipped"), 0)
+    print(f"{scope}: listing {kind}…", file=stream, flush=True)
+
+    def totals():
+        return (f"{stats['new']} new · {stats['updated']} updated · "
+                f"{stats['unchanged']} unchanged · {stats['skipped']} skipped · "
+                f"{monotonic() - started:.0f}s")
+
+    def progress(event, number):
+        nonlocal last_report
+        if event != "fetching":
+            stats[event] += 1
+        now = monotonic()
+        if interactive:
+            status = f"fetching {marker}{number}" if event == "fetching" else f"{marker}{number} {event}"
+            print(f"\r{scope}: {status} · {totals()}\033[K", end="", file=stream, flush=True)
+        elif now - last_report >= 10:
+            print(f"{scope}: {totals()}", file=stream, flush=True)
+            last_report = now
+
+    try:
+        yield progress
+    finally:
+        if interactive:
+            print(file=stream, flush=True)
+        print(f"{scope}: {totals()}", file=stream, flush=True)
 
 
 def main(argv=None):
@@ -188,13 +224,16 @@ def main(argv=None):
                 if not (repositories or projects or local):
                     raise ValueError("No matching repository is configured.")
                 for repository in repositories:
-                    count = collect(
-                        database, github, repository, args.max_prs,
-                        resume=args.resume, workers=args.workers,
-                    )
+                    with collection_progress(repository, "pull requests", "#") as progress:
+                        count = collect(
+                            database, github, repository, args.max_prs,
+                            resume=args.resume, workers=args.workers, progress=progress,
+                        )
                     print(f"{repository}: collected {count} PRs")
                 for host, project in projects:
-                    count = collect_gitlab(database, GitLab(host), project, args.max_prs, resume=args.resume)
+                    with collection_progress(f"{host}/{project}", "merge requests", "!") as progress:
+                        count = collect_gitlab(database, GitLab(host), project, args.max_prs,
+                                               resume=args.resume, progress=progress)
                     print(f"{host}/{project}: collected {count} MRs")
                 emails = person_config(config, args.person).get("emails", []) if args.person else []
                 if args.person and local and not emails:
