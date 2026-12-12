@@ -28,7 +28,11 @@ CARD_STYLES = {
 }
 
 
-def card_style(title):
+def card_style(title, category=None):
+    if category:
+        for style in CARD_STYLES.values():
+            if style[1] == category:
+                return style
     return next(
         (style for prefix, style in CARD_STYLES.items() if title.casefold().startswith(prefix)),
         ("Engineering", "default"),
@@ -47,7 +51,7 @@ def select_header_theme(principles, requested="auto"):
         if requested not in themes:
             raise ValueError(f"Unknown header theme {requested!r}. Choose auto, none, or {', '.join(themes)}.")
         return requested
-    counts = Counter(card_style(item["title"])[1] for item in principles)
+    counts = Counter(card_style(item["title"], item.get("category"))[1] for item in principles)
     scores = {
         name: sum(counts[category] * weight for category, weight in theme["categories"].items())
         for name, theme in themes.items()
@@ -66,7 +70,7 @@ def text(value):
 
 def github_link(url, label):
     parsed = urlsplit(url or "")
-    if parsed.scheme == "https" and parsed.netloc == "github.com":
+    if parsed.scheme in {"http", "https"} and parsed.hostname and not (parsed.username or parsed.password):
         return f'<a href="{text(url)}">{text(label)}</a>'
     return text(label)
 
@@ -122,6 +126,12 @@ def page(title, intro, content, asset_prefix="", profile_summary=None, icon=None
 
 
 def read_pull(db, repository, number):
+    if re.fullmatch(r"records/[0-9a-f]{64}", repository):
+        row = db.execute("SELECT payload FROM changes WHERE id=? AND number=?",
+                         (repository.split("/")[1], number)).fetchone()
+        if row is None:
+            raise ValueError(f"Evidence record {repository} is absent from SQLite.")
+        return json.loads(row[0])
     row = db.execute(
         "SELECT payload FROM pulls WHERE repository = ? AND number = ?",
         (repository, number),
@@ -205,7 +215,15 @@ def principles_from_analysis(analysis):
     principles = []
     for item in analysis["principles"]:
         evidence = []
+        unavailable = []
         for reference in item["evidence"]:
+            if "source_available" in reference:
+                if reference["source_available"]:
+                    evidence.append((f"records/{reference['pr']}", reference["number"],
+                                     reference.get("comment_id"), ""))
+                else:
+                    unavailable.append(reference)
+                continue
             pull = urlsplit(reference["pr"])
             match = re.fullmatch(r"/([^/]+/[^/]+)/pull/(\d+)", pull.path)
             if pull.scheme != "https" or pull.netloc != "github.com" or not match:
@@ -223,13 +241,14 @@ def principles_from_analysis(analysis):
         principles.append({
             **item,
             "principle": item["description"],
-            "classification": "Model synthesis · draft",
+            "classification": "Synthesized from observations",
             "evidence": evidence,
+            "unavailable_evidence": unavailable,
         })
     return principles
 
 
-def build(db, repository, folder, person, analysis=None, header_theme='auto'):
+def build(db, repository, folder, person, analysis=None, header_theme="auto", *, universe=False):
     if analysis is None:
         principles = json.loads((folder / "principles.json").read_text(encoding="utf-8"))
     else:
@@ -238,11 +257,12 @@ def build(db, repository, folder, person, analysis=None, header_theme='auto'):
     references = defaultdict(set)
     navigation = []
     detail_pages = {}
+    local_records = {}
     for index, principle in enumerate(principles, 1):
         title = principle["title"]
         conclusion = text(principle["principle"])
         filename = f"principle-{index}.html"
-        category, icon = card_style(title)
+        category, icon = card_style(title, principle.get("category"))
         fields = "".join(
             f"<dt>{label}</dt><dd>{text(principle[key])}</dd>"
             for label, key in [
@@ -261,10 +281,27 @@ def build(db, repository, folder, person, analysis=None, header_theme='auto'):
             references[source, number].add(comment_id)
             anchor = "pr-description" if comment_id is None else f"comment-{comment_id}"
             detail = f" · {text(description)}" if description else ""
+            label = source
+            if source.startswith("records/"):
+                if source not in local_records:
+                    local_records[source] = db.execute(
+                        "SELECT host,repository,provider FROM changes WHERE id=?",
+                        (source.split("/")[1],),
+                    ).fetchone()
+                host, name, provider = local_records[source]
+                label = f"{host}/{name} {'!' if provider == 'gitlab' else '#'}{number}"
+            else:
+                label = f"{source} #{number}"
             links.append(
                 f'<li><a href="../evidence/{text(source)}/pr-{number}.html#{anchor}">'
-                f'{text(source)} #{number}</a>{detail}</li>'
+                f'{text(label)}</a>{detail}</li>'
             )
+        for ref in principle.get("unavailable_evidence", []):
+            provider = text(ref.get("provider"))
+            label = text(ref["pr"][:12])
+            optional_source = github_link(ref.get("comment_url") or ref.get("url"), "Source reference")
+            suffix = f" · {optional_source}" if ref.get("comment_url") or ref.get("url") else ""
+            links.append(f'<li>Imported {provider} observation · {label} · source unavailable locally{suffix}</li>')
         pr_count = len({(source, number) for source, number, _ in seen})
         citation = (
             f'<span class="card-citations">{pr_count} cited {"PR" if pr_count == 1 else "PRs"}</span>'
@@ -304,7 +341,10 @@ def build(db, repository, folder, person, analysis=None, header_theme='auto'):
         )
 
     pages = {
-        (source, number): evidence_page(read_pull(db, source, number), ids, source)
+        (source, number): evidence_page(
+            read_pull(db, source, number), ids,
+            "/".join(local_records[source][:2]) if source in local_records else source,
+        )
         for (source, number), ids in references.items()
     }
     for (source, number), document in pages.items():
@@ -315,9 +355,19 @@ def build(db, repository, folder, person, analysis=None, header_theme='auto'):
     repository_items = "".join(
         f'<li>{github_link(f"https://github.com/{source}", source)}</li>' for source in sources
     )
+    coverage = (analysis or {}).get("coverage")
+    if coverage is not None:
+        sources = coverage
+        repository_items = "".join(
+            f'<li>{text(item["provider"])} · '
+            + (text(f'{item["host"]}/{item["repository"]}') if item["repository"]
+               else f'Anonymous repository {text(item["repository_id"][:12])}')
+            + "</li>"
+            for item in coverage
+        )
     map_link = (
         '<a href="universe/index.html">Engineering Universe ↗</a>'
-        if (folder / "universe" / "index.html").is_file() else ""
+        if universe or (folder / "universe" / "index.html").is_file() else ""
     )
     principle_list = (
         f'<ul class="skill-grid">{"".join(navigation)}</ul>'

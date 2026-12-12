@@ -6,7 +6,7 @@ requires-python = ">=3.10"
 dependencies = ["PyYAML>=6,<7"]
 
 [project.scripts]
-engineering-preferences = "engineering_preferences.cli:main"
+copy-me = "engineering_preferences.cli:main"
 
 [build-system]
 requires = ["setuptools>=61"]

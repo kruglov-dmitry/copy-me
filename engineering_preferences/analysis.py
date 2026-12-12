@@ -145,6 +145,12 @@ def render_profile(analysis):
 
 
 def reference_link(ref):
+    if "source_available" in ref:
+        if not ref["source_available"]:
+            return f"Imported {ref['provider']} observation `{ref['pr'][:12]}` (source unavailable locally)"
+        label = "MR" if ref["provider"] == "gitlab" else "PR"
+        change = f"[{ref['repository']} {label} {ref['number']}]({ref['url']})"
+        return f"{change}, [discussion]({ref['comment_url']})" if ref.get("comment_url") else change
     if ref["pr"].startswith("file:"):
         sha = ref["pr"].rsplit("#", 1)[-1]
         return f"Commit `{sha}`"

@@ -8,7 +8,25 @@ const panel = document.querySelector("#detail");
 const nodeLayer = document.querySelector("#nodes");
 const edgeLayer = document.querySelector("#edges");
 const ns = "http://www.w3.org/2000/svg";
+// Preserve the original atlas for seven nodes and add rings for larger profiles.
 const positions = [[450, 82], [679, 158], [736, 333], [583, 467], [317, 467], [164, 333], [221, 158]];
+for (let first = positions.length, ring = 1; first < data.categories.length; ring++) {
+  const capacity = ring * 7 + 7;
+  const count = Math.min(capacity, data.categories.length - first);
+  for (let index = 0; index < count; index++) {
+    const angle = -Math.PI / 2 + 2 * Math.PI * index / capacity;
+    positions.push([450 + (310 + ring * 230) * Math.cos(angle),
+      300 + (225 + ring * 205) * Math.sin(angle)]);
+  }
+  first += count;
+}
+const extents = positions.slice(0, data.categories.length);
+const left = Math.min(0, ...extents.map(([x]) => x - 100));
+const right = Math.max(900, ...extents.map(([x]) => x + 100));
+const top = Math.min(0, ...extents.map(([, y]) => y - 60));
+const bottom = Math.max(640, ...extents.map(([, y]) => y + 60));
+svg.setAttribute("viewBox", [left, top, right - left, bottom - top].join(" "));
+const viewCenter = {x: (left + right) / 2, y: (top + bottom) / 2};
 let active = null;
 let scale = 1;
 let offset = {x: 0, y: 0};
@@ -56,7 +74,8 @@ const nodes = data.categories.map((category, index) => {
     class: "node-icon", "aria-hidden": true,
   });
   group.append(icon,
-    svgElement("text", {class: "name", y: 10, "text-anchor": "middle"}, category.name),
+    svgElement("text", {class: "name", y: 10, "text-anchor": "middle"},
+      category.name.length > 19 ? category.name.slice(0, 17) + "…" : category.name),
     svgElement("text", {class: "count", y: 31, "text-anchor": "middle"}, `${category.discussion_count} discussions`));
   group.addEventListener("click", () => select(index));
   group.addEventListener("keydown", (event) => {
@@ -141,8 +160,11 @@ function select(index) {
     if (ref.note) details.append(html("p", ref.note));
     if (ref.body) details.append(html("blockquote", ref.body));
     const links = html("p");
-    links.append(link("Local evidence", ref.local));
-    if (ref.github) links.append(document.createTextNode(" · "), link("Original on GitHub", ref.github));
+    if (ref.local) links.append(link("Local evidence", ref.local));
+    if (ref.github && /^https?:\/\//i.test(ref.github)) {
+      if (ref.local) links.append(document.createTextNode(" · "));
+      links.append(link(ref.local ? "Original source" : "Source reference", ref.github));
+    }
     details.append(links);
     panel.append(details);
   }
@@ -173,7 +195,7 @@ function svgPoint(event) {
   return new DOMPoint(event.clientX, event.clientY).matrixTransform(svg.getScreenCTM().inverse());
 }
 
-function zoom(multiplier, center = {x: 450, y: 320}) {
+function zoom(multiplier, center = viewCenter) {
   const next = Math.min(3, Math.max(.7, scale * multiplier));
   offset.x = center.x - (center.x - offset.x) * next / scale;
   offset.y = center.y - (center.y - offset.y) * next / scale;

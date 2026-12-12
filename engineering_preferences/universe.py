@@ -1,4 +1,4 @@
-"""Export a standalone pixel-art map for the first seven curated principles."""
+"""Export a standalone pixel-art map of all current principles."""
 
 import argparse
 from contextlib import closing
@@ -8,30 +8,41 @@ from pathlib import Path
 import shutil
 import sqlite3
 
-from .dashboard import card_style, copy_profile_assets, evidence_page, evidence_reference, read_pull
+from .dashboard import (
+    card_style, copy_profile_assets, evidence_page, evidence_reference, principles_from_analysis, read_pull,
+)
 
 
 WEB = Path(__file__).with_name("universe_web")
-LABELS = ("Review scope", "Reuse", "Verification", "Edge cases", "Compatibility",
-          "Proportionality", "Operations")
+LABELS = {
+    "Delivery": "Review scope", "Testing": "Verification", "Correctness": "Edge cases",
+    "Scope": "Proportionality",
+}
 THEMES = {
-    (0, 5): "Keeping scope appropriate makes a change easier to review.",
-    (1, 5): "Reusing a suitable abstraction can keep the immediate change smaller.",
-    (2, 3): "Alternate paths identify specific behaviors to verify.",
-    (2, 6): "Runnable operational instructions help reproduce verification.",
-    (3, 4): "Existing state is a separate path that warrants a concrete outcome.",
-    (4, 6): "Deployment and recovery decisions need operational context.",
+    frozenset(("Delivery", "Scope")): "Keeping scope appropriate makes a change easier to review.",
+    frozenset(("Reuse", "Scope")): "Reusing a suitable abstraction can keep the immediate change smaller.",
+    frozenset(("Testing", "Correctness")): "Alternate paths identify specific behaviors to verify.",
+    frozenset(("Testing", "Operations")): "Runnable operational instructions help reproduce verification.",
+    frozenset(("Correctness", "Compatibility")): "Existing state warrants a concrete outcome.",
+    frozenset(("Compatibility", "Operations")): "Deployment decisions need operational context.",
 }
 
 
-def export(db, folder, person):
-    principles = json.loads((folder / "principles.json").read_text(encoding="utf-8"))[:len(LABELS)]
+def export(db, folder, person, analysis=None):
+    if analysis is None:
+        principles = json.loads((folder / "principles.json").read_text(encoding="utf-8"))
+    else:
+        principles = principles_from_analysis(analysis)
     output = folder / "universe"
     output.mkdir(exist_ok=True)
     categories = []
     pulls = {}
     references = {}
-    for name, principle in zip(LABELS, principles):
+    for principle in principles:
+        category, icon = card_style(principle["title"], principle.get("category"))
+        name = LABELS.get(category, category)
+        if any(other["name"] == name for other in categories):
+            name = principle["title"]
         evidence = {}
         for entry in principle["evidence"]:
             repository, number, comment, note = evidence_reference(entry, None)
@@ -48,14 +59,26 @@ def export(db, folder, person):
                     for item in pr[group] if item["id"] == comment
                 )
             anchor = "pr-description" if comment is None else f"comment-{comment}"
+            label = repository
+            if repository.startswith("records/"):
+                host, project = db.execute("SELECT host,repository FROM changes WHERE id=?",
+                                        (repository.split("/")[1],)).fetchone()
+                label = f"{host}/{project}"
             evidence[repository, number, comment] = {
-                "repository": repository, "pr": number, "comment": comment, "note": note,
+                "repository": label, "pr": number, "comment": comment, "note": note,
                 "body": source.get("body"), "github": source.get("html_url"),
                 "local": f"../evidence/{repository}/pr-{number}.html#{anchor}",
             }
+        for ref in principle.get("unavailable_evidence", []):
+            evidence[ref["pr"], None, ref.get("comment")] = {
+                "repository": f"Imported {ref['provider']} observation",
+                "pr": ref["pr"][:12], "comment": ref.get("comment"),
+                "note": "Original evidence is unavailable locally.",
+                "github": ref.get("comment_url") or ref.get("url"),
+            }
         categories.append({
-            "name": name, "discussion_count": len(evidence),
-            "icon": f"../assets/icons/{card_style(principle['title'])[1]}.png",
+            "name": name, "category": category, "discussion_count": len(evidence),
+            "icon": f"../assets/icons/{icon}.png",
             "principle": {**principle, "evidence": list(evidence.values())},
         })
 
@@ -65,7 +88,7 @@ def export(db, folder, person):
         for j in range(i + 1, len(categories)):
             right = {(ref["repository"], ref["pr"]) for ref in categories[j]["principle"]["evidence"]}
             shared = sorted(left & right)
-            theme = THEMES.get((i, j))
+            theme = THEMES.get(frozenset((category["category"], categories[j]["category"])))
             if shared or theme:
                 citations = ", ".join(f"{repository} #{number}" for repository, number in shared)
                 reason = " ".join(part for part in (theme, f"Shared PRs: {citations}." if shared else "") if part)
@@ -95,9 +118,10 @@ def main():
     parser.add_argument("--database", type=Path, default=Path("evidence.sqlite3"))
     parser.add_argument("--folder", type=Path, required=True)
     parser.add_argument("--person", required=True)
+    parser.add_argument("--analysis", type=Path, help="Render the synthesized analysis JSON")
     args = parser.parse_args()
     with closing(sqlite3.connect(args.database.resolve().as_uri() + "?mode=ro", uri=True)) as db:
-        export(db, args.folder, args.person)
+        export(db, args.folder, args.person, json.loads(args.analysis.read_text()) if args.analysis else None)
 
 
 if __name__ == "__main__":

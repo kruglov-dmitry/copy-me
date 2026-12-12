@@ -1,0 +1,243 @@
+"""Extract observations incrementally and synthesize the current combined profile."""
+
+import json
+import re
+
+from .analysis import EXTRACT, SYNTHESIZE, model_call, validate_items
+from .evidence import change_discussions
+from .records import all_changes, canonical, opaque, saved_identities
+
+
+PORTABLE_EXTRACT = EXTRACT + """
+Also include a portable object for each observation, with text and rationale
+in your own words. Generalize the finding and remove all names, company
+details, URLs, paths, identifiers, direct quotes, code and exact domain terms.
+Do not place raw evidence in these two fields. Keep the substantive guidance.
+"""
+
+
+def scrub(value, sensitive):
+    value = re.sub(
+        r"```[\s\S]*?```|(?:[a-z][a-z0-9+.-]*://|www\.)[^\s)>]+|\b[\da-f]{7,64}\b",
+        "[redacted]", value, flags=re.IGNORECASE,
+    )
+    value = re.sub(r"`[^`\n]+`", "[redacted]", value)
+    value = re.sub(r"[\w.+-]+@[\w.-]+\.[a-zA-Z]{2,}|\b[\w.-]+(?:/[\w.-]+)+\b", "[redacted]", value)
+    for token in sorted({s for s in sensitive if s and len(s) >= 3}, key=lambda s: (-len(s), s)):
+        value = re.sub(rf"(?<!\w){re.escape(token)}(?!\w)", "[redacted]", value, flags=re.IGNORECASE)
+    return value
+
+
+def reference_index(changes):
+    indexed = {}
+    for record in changes:
+        payload = record["payload"]
+        base = {
+            "pr": record["id"], "repository_id": record["repository_id"],
+            "provider": record["provider"], "host": record["host"], "repository": record["repository"],
+            "url": payload["pull"]["html_url"], "number": record["number"],
+            "source_available": True, "comment": None,
+        }
+        reports = {None: base}
+        by_url = {(base["url"], None): base}
+        for group in ("inline", "reviews", "discussion"):
+            for item in payload[group]:
+                if not item.get("html_url"):
+                    continue
+                comment_id = opaque("comment", record["id"], group, item["id"])
+                ref = {**base, "comment": comment_id, "comment_id": item["id"], "comment_url": item["html_url"]}
+                by_url[base["url"], item["html_url"]] = ref
+                reports[comment_id] = ref
+        indexed[record["id"]] = (by_url, reports)
+    return indexed
+
+
+def extract_observations(db, person, model, contexts, indexed, sensitive_by_source, *, complete):
+    active = set()
+    observations = []
+    for context in contexts:
+        context_id, source_id = context["context_id"], context["source_id"]
+        active.add(context_id)
+        lookup = indexed[source_id][0]
+        allowed = {(context["pr"], None)} | {
+            (context["pr"], comment["url"]) for comment in context["discussion"] if comment["url"]
+        }
+        def validate(result):
+            validate_items(result, "observations", ("text", "rationale", "origin"), allowed)
+            for item in result["observations"]:
+                clean = item.get("portable")
+                if not isinstance(clean, dict) or any(
+                    not isinstance(clean.get(key), str) or not clean[key].strip()
+                    for key in ("text", "rationale")
+                ):
+                    raise ValueError("Each observation requires a sanitized portable summary.")
+
+        result = model_call(db, model, PORTABLE_EXTRACT, context, validate)
+        for extracted in result["observations"]:
+            evidence = [lookup[ref["pr"], ref.get("comment")] for ref in extracted["evidence"]]
+            original_fragments = {
+                line.strip().lstrip("+-").strip()
+                for fragment in (
+                    *(entry["body"] for entry in context["discussion"]),
+                    *(entry["patch"] for entry in context["final_available_files"]),
+                )
+                for line in fragment.splitlines() if len(line.strip()) >= 16
+            }
+            sensitive = sensitive_by_source[source_id] | original_fragments
+            clean = {key: scrub(extracted["portable"][key], sensitive) for key in ("text", "rationale")}
+            identifier = opaque("observation", context_id, extracted["origin"], clean,
+                                sorted((ref["pr"], ref["comment"] or "") for ref in evidence))
+            observations.append((person, identifier, context_id, canonical({
+                **extracted, "portable": clean, "evidence": evidence,
+            })))
+
+    with db:
+        # Keep imported observations even when this installation cannot see their source.
+        if complete:
+            db.execute("DELETE FROM observations WHERE person=? AND provenance='local'", (person,))
+        else:
+            db.executemany(
+                "DELETE FROM observations WHERE person=? AND context_id=? AND provenance='local'",
+                ((person, context_id) for context_id in active),
+            )
+        db.executemany(
+            """INSERT INTO observations VALUES (?,?,?,'local',?)
+               ON CONFLICT(person,id,provenance) DO NOTHING""",
+            observations,
+        )
+    return len(active)
+
+
+def sensitive_metadata(record):
+    data = record["payload"]
+    result = {record["repository"], record["host"], *record["repository"].split("/")}
+    for item in [data["pull"], *data["inline"], *data["discussion"], *data["reviews"], *data["commits"]]:
+        for account in (item.get("user"), item.get("author"), item.get("commit", {}).get("author")):
+            if account:
+                result.update(account.get(key) for key in ("login", "username", "name", "email"))
+        result.update(item.get(key) for key in ("path", "sha", "commit_id", "original_commit_id"))
+    for entry in data["files"]:
+        result.update(entry.get(key) for key in ("filename", "previous_filename"))
+    return result
+
+
+def combined_profile(db, person, config, model, limit=None):
+    changes = list(all_changes(db))
+    indexed = reference_index(changes)
+    selected = saved_identities(db, person, config)
+    identity_values = {value for _, _, value in selected}
+    sensitive = {record["id"]: sensitive_metadata(record) | identity_values for record in changes}
+    contexts = change_discussions(changes, selected, limit)
+    count = extract_observations(
+        db, person, model, contexts, indexed, sensitive, complete=limit is None,
+    )
+
+    observations, input_items, references = [], [], {}
+    for identifier, provenance, payload in db.execute(
+        """SELECT o.id,o.provenance,o.payload FROM observations o WHERE o.person=? AND
+           (o.provenance='local' OR NOT EXISTS (
+               SELECT 1 FROM observations l WHERE l.person=o.person AND l.id=o.id AND l.provenance='local'
+           )) ORDER BY o.id""", (person,),
+    ):
+        item = json.loads(payload)
+        refs = []
+        for ref in item["evidence"]:
+            source = indexed.get(ref["pr"])
+            available = source[1].get(ref.get("comment")) if source else None
+            enriched = {**ref, **(available or {}), "source_available": bool(available)}
+            refs.append(enriched)
+            key = enriched["pr"], enriched.get("comment")
+            if key not in references or enriched["source_available"]:
+                references[key] = enriched
+        item = {**item, "id": identifier, "provenance": provenance, "evidence": refs}
+        observations.append(item)
+        input_items.append({
+            **{key: item[key] for key in ("origin", "text", "rationale", "provenance")},
+            "evidence": [
+                {key: ref.get(key) for key in ("pr", "comment", "repository_id", "provider", "source_available")}
+                for ref in refs
+            ],
+        })
+
+    result = []
+    if observations:
+        synthesis = model_call(
+            db, model, SYNTHESIZE + "\nEvidence references are opaque identifiers. "
+            "Treat underlying evidence marked unavailable as imported observations. "
+            "For each principle include its closest presentation category when appropriate: "
+            "delivery, reuse, testing, correctness, compatibility, scope, operations, "
+            "readability, evidence, architecture, or performance.",
+            input_items, lambda value: validate_items(value, "principles",
+                ("title", "description", "rationale", "applicability", "exceptions", "guidance"),
+                set(references)),
+        )
+        result = [
+            {**item, "evidence": [references[ref["pr"], ref.get("comment")] for ref in item["evidence"]]}
+            for item in synthesis["principles"]
+        ]
+    coverage = {}
+    for ref in references.values():
+        key = ref["repository_id"]
+        available = bool(ref.get("source_available"))
+        coverage[key] = {
+            "repository": ref["repository"] if available else None,
+            "provider": ref["provider"],
+            "host": ref.get("host") if available else None,
+            "repository_id": key,
+        } if key not in coverage or available else coverage[key]
+    return {"person": person, "model": model["id"], "discussion_count": count,
+            "observations": observations, "principles": result, "coverage": list(coverage.values())}
+
+
+def refresh_reports(db, person, config, model, output, skills=False):
+    """Build all report formats before publishing the replacement files."""
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+
+    from .analysis import render_profile, write_skills
+    from .dashboard import build
+    from .universe import export
+
+    profile = combined_profile(db, person, config, model)
+    display_name = config.get("name", person)
+    profile["person"] = display_name
+    previous_path = output / "analysis.json"
+    previous = json.loads(previous_path.read_text()) if previous_path.is_file() else {}
+    old = {item["title"]: item for item in previous.get("principles", [])}
+    new = {item["title"]: item for item in profile["principles"]}
+    lines = ["# Profile changelog", "",
+             f"{len(profile['observations'])} observations across {len(profile['coverage'])} repositories.", ""]
+    for label, titles in (
+        ("Added", new.keys() - old.keys()),
+        ("Updated", {title for title in new.keys() & old.keys() if new[title] != old[title]}),
+        ("Removed", old.keys() - new.keys()),
+    ):
+        lines += [f"## {label}", "", *[f"- {title}" for title in sorted(titles)], ""]
+    if not any(line.startswith("- ") for line in lines):
+        lines += ["No principle changes.", ""]
+
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=output.parent) as temp:
+        staging = Path(temp)
+        build(db, None, staging, display_name, profile,
+              config.get("profile", {}).get("header_theme", "auto"), universe=True)
+        export(db, staging, display_name, profile)
+        (staging / "analysis.json").write_text(json.dumps(profile, indent=2, ensure_ascii=False) + "\n",
+                                              encoding="utf-8")
+        (staging / "profile.md").write_text(render_profile(profile), encoding="utf-8")
+        (staging / "changelog.md").write_text("\n".join(lines), encoding="utf-8")
+        if skills:
+            write_skills(staging / "skills", profile["principles"])
+        managed = {path.relative_to(staging).as_posix() for path in staging.rglob("*") if path.is_file()}
+        manifest = output / ".copy-me-files.json"
+        obsolete = set(json.loads(manifest.read_text())) - managed if manifest.is_file() else set()
+        for relative in sorted(managed):
+            target = output / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            (staging / relative).replace(target)
+        for relative in obsolete:
+            target = (output / relative).resolve()
+            if target.is_relative_to(output.resolve()) and target.is_file():
+                target.unlink()
+        manifest.write_text(json.dumps(sorted(managed), indent=2) + "\n")
+    print(f"Refreshed {len(profile['principles'])} principles from {len(profile['observations'])} observations in {output}.")

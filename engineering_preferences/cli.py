@@ -10,8 +10,11 @@ import subprocess
 import yaml
 
 from .analysis import analyze, render_profile, write_skills
-from .evidence import collect, connect, discussions
+from .evidence import collect, connect
 from .github import GitHub
+from .gitlab import GitLab, collect_gitlab
+from .portable import import_bundle, read_manifest, read_records, write_export
+from .records import saved_identities
 from .local_git import collect_local, local_contexts
 
 
@@ -39,9 +42,21 @@ def load_config(path):
     config["local_repositories"] = list(dict.fromkeys(
         (path.parent / Path(item).expanduser()).resolve() for item in local
     ))
-    if not (repositories or local):
-        raise ValueError("Configure at least one GitHub or local repository.")
+    gitlab = config.get("gitlab_repositories", {})
+    if not isinstance(gitlab, dict) or any(
+        not valid_host(host) or not isinstance(projects, list) or any(
+            not isinstance(project, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+", project)
+            for project in projects
+        ) for host, projects in gitlab.items()
+    ):
+        raise ValueError("Set gitlab_repositories to a mapping from hosts to project paths.")
+    config["gitlab_repositories"] = {host.lower(): list(dict.fromkeys(projects))
+                                      for host, projects in gitlab.items()}
     return config
+
+
+def valid_host(host):
+    return isinstance(host, str) and bool(re.fullmatch(r"[A-Za-z0-9.-]+(?::[0-9]+)?", host))
 
 
 def person_config(config, name):
@@ -53,8 +68,13 @@ def person_config(config, name):
         values = person.get(key, [])
         if not isinstance(values, list) or any(not isinstance(value, str) for value in values):
             raise ValueError(f"The person's {key} must be a list of strings.")
-    if not (person.get("github") or person.get("emails")):
-        raise ValueError("Set at least one GitHub account or Git author email.")
+    gitlab = person.get("gitlab", {})
+    if not isinstance(gitlab, dict) or any(
+        not valid_host(host) or not isinstance(logins, list)
+        or any(not isinstance(login, str) for login in logins)
+        for host, logins in gitlab.items()
+    ):
+        raise ValueError("Set the person's gitlab accounts as a mapping from hosts to login lists.")
     return person
 
 
@@ -80,7 +100,9 @@ def main(argv=None):
     parser.add_argument("--config", type=Path, default=Path("evidence.yml"))
     commands = parser.add_subparsers(dest="command", required=True)
     collection = commands.add_parser("collect", help="Collect GitHub PR or local commit evidence")
-    collection.add_argument("--repository", help="Collect only this configured GitHub repository")
+    collection.add_argument("--repository", help="Collect only this configured repository path")
+    collection.add_argument("--provider", choices=("github", "gitlab"))
+    collection.add_argument("--host", help="Select a configured GitLab host")
     collection.add_argument("--max-prs", type=positive, help="Limit PRs per repository")
     collection.add_argument("--resume", action="store_true", help="Reuse unchanged, fully collected PRs")
     collection.add_argument("--workers", type=positive, default=1, help="Concurrent PR collectors")
@@ -94,6 +116,21 @@ def main(argv=None):
     generation.add_argument("analysis", type=Path)
     generation.add_argument("--output", type=Path, default=Path("profile.md"))
     generation.add_argument("--skills-dir", type=Path)
+    exporting = commands.add_parser("export", help="Write a portable dataset bundle")
+    exporting.add_argument("destination", type=Path)
+    exporting.add_argument("--mode", choices=("evidence", "observations"), required=True)
+    exporting.add_argument("--person")
+    exporting.add_argument("--include-source-metadata", action="store_true")
+    importing = commands.add_parser("import", help="Merge a portable dataset bundle into SQLite")
+    importing.add_argument("bundle", type=Path)
+    importing.add_argument("--person", help="Map the exported person to this local person")
+    inspecting = commands.add_parser("inspect", help="Inspect a portable bundle without importing")
+    inspecting.add_argument("bundle", type=Path)
+    inspecting.add_argument("--records", action="store_true", help="Print individual records after verification")
+    refreshing = commands.add_parser("refresh", help="Synthesize and regenerate a complete profile")
+    refreshing.add_argument("person")
+    refreshing.add_argument("--output", type=Path)
+    refreshing.add_argument("--skills", action="store_true")
     args = parser.parse_args(argv)
     try:
         if args.command == "generate":
@@ -102,45 +139,91 @@ def main(argv=None):
             if args.skills_dir:
                 write_skills(args.skills_dir, result["principles"])
             return 0
+        if args.command == "inspect":
+            manifest = read_manifest(args.bundle)
+            for _ in read_records(args.bundle, manifest):
+                pass
+            print(json.dumps(manifest, indent=2))
+            if args.records:
+                for kind, data in read_records(args.bundle, manifest):
+                    print(json.dumps({"kind": kind, "data": data}, ensure_ascii=False))
+            return 0
         config = load_config(args.config)
         database_path = args.config.parent / config.get("database", "evidence.sqlite3")
         with closing(connect(database_path)) as database:
+            if args.command == "export":
+                configured = person_config(config, args.person) if args.person else {}
+                aliases = saved_identities(database, args.person, configured) if args.person else ()
+                print(json.dumps(write_export(database, args.destination, args.mode, args.person,
+                                              aliases, args.include_source_metadata), indent=2))
+                return 0
+            if args.command == "import":
+                if args.person:
+                    person_config(config, args.person)
+                print(json.dumps(import_bundle(database, args.bundle, args.person), indent=2))
+                return 0
+            if args.command == "refresh":
+                from .refresh import refresh_reports
+
+                if args.output is None:
+                    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", args.person):
+                        raise ValueError("Use --output for a person key that is not a safe folder name.")
+                    args.output = Path("profiles") / args.person
+                refresh_reports(database, args.person, person_config(config, args.person),
+                                model_config(config), args.output, args.skills)
+                return 0
             if args.command == "collect":
                 github = GitHub()
-                repositories = config["repositories"]
+                repositories = config["repositories"] if args.provider != "gitlab" and not args.host else []
+                projects = [
+                    (host, project)
+                    for host, project_list in config["gitlab_repositories"].items()
+                    for project in project_list
+                    if args.provider != "github" and (not args.host or host == args.host.lower())
+                ]
                 if args.repository:
-                    repository = args.repository.lower()
-                    if repository not in repositories:
-                        raise ValueError("The selected repository must be listed in the configuration.")
-                    repositories = [repository]
+                    repositories = [repo for repo in repositories if repo == args.repository.lower()]
+                    projects = [(host, project) for host, project in projects if project == args.repository]
+                local = config["local_repositories"] if not (args.repository or args.provider or args.host) else []
+                if not (repositories or projects or local):
+                    raise ValueError("No matching repository is configured.")
                 for repository in repositories:
                     count = collect(
                         database, github, repository, args.max_prs,
                         resume=args.resume, workers=args.workers,
                     )
                     print(f"{repository}: collected {count} PRs")
+                for host, project in projects:
+                    count = collect_gitlab(database, GitLab(host), project, args.max_prs, resume=args.resume)
+                    print(f"{host}/{project}: collected {count} MRs")
                 emails = person_config(config, args.person).get("emails", []) if args.person else []
-                if args.person and config["local_repositories"] and not emails:
+                if args.person and local and not emails:
                     raise ValueError("Local Git collection by person requires Git author emails.")
-                for path in ([] if args.repository else config["local_repositories"]):
+                for path in local:
                     count = collect_local(database, path, emails, args.max_commits)
                     print(f"{path.name}: collected {count} local commits")
                 return 0
             person = person_config(config, args.person)
             model = model_config(config)
-            selected = list(discussions(database, config["repositories"], person, args.limit))
-            remaining = args.limit - len(selected)
-            if remaining:
-                selected.extend(local_contexts(database, config["local_repositories"], person, remaining))
-            if not selected:
-                raise ValueError("No matching discussions or contributions in collected evidence.")
-            result = analyze(database, model, selected)
-            result.update(person=args.person, model=model["id"], discussion_count=len(selected))
-            result["local_commit_count"] = sum(
-                item.get("source_type") == "local_git_commit" for item in selected
-            )
+            from .refresh import combined_profile
+
+            has_changes = database.execute("SELECT 1 FROM changes LIMIT 1").fetchone()
+            has_observations = database.execute(
+                "SELECT 1 FROM observations WHERE person=? LIMIT 1", (args.person,),
+            ).fetchone()
+            if has_changes or has_observations:
+                result = combined_profile(database, args.person, person, model, args.limit)
+                if not (result["discussion_count"] or result["observations"]):
+                    raise ValueError("No matching discussions or contributions in collected evidence.")
+            else:
+                selected = list(local_contexts(database, config["local_repositories"], person, args.limit))
+                if not selected:
+                    raise ValueError("No matching discussions or contributions in collected evidence.")
+                result = analyze(database, model, selected)
+                result.update(person=args.person, model=model["id"],
+                              discussion_count=len(selected), local_commit_count=len(selected))
             write_text(args.output, json.dumps(result, indent=2, ensure_ascii=False) + "\n")
-            print(f"Analyzed {len(selected)} evidence contexts")
+            print(f"Analyzed {result['discussion_count']} evidence contexts")
             return 0
     except FileNotFoundError as error:
         parser.exit(1, f"error: required file or executable unavailable: {error.filename}\n")
@@ -148,7 +231,7 @@ def main(argv=None):
         parser.exit(1, f"error: {error.cmd[0]} exited with status {error.returncode}\n")
     except subprocess.TimeoutExpired:
         parser.exit(1, "error: model command timed out\n")
-    except (ValueError, KeyError, TypeError, OSError, yaml.YAMLError) as error:
+    except (ValueError, KeyError, TypeError, OSError, EOFError, yaml.YAMLError) as error:
         parser.exit(1, f"error: {error}\n")
 
 
