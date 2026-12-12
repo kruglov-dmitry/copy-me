@@ -187,16 +187,6 @@ def build(db, repository, folder, person, analysis=None):
             (style for prefix, style in CARD_STYLES.items() if title.casefold().startswith(prefix)),
             ("Engineering", "default"),
         )
-        navigation.append(
-            f'<li><a class="skill-card" href="principles/{filename}">'
-            f'<div class="icon-slot"><img class="card-icon" src="assets/icons/{icon}.svg" '
-            'alt="" width="32" height="32"></div>'
-            '<div class="card-content">'
-            f'<div class="card-meta"><span class="card-category">{category}</span>'
-            f'<span class="card-number" aria-hidden="true">{index:02d}</span></div>'
-            f'<h3>{text(title)}</h3><p class="conclusion">{conclusion}</p>'
-            '<span class="card-arrow" aria-hidden="true">→</span></div></a></li>'
-        )
         fields = "".join(
             f"<dt>{label}</dt><dd>{text(principle[key])}</dd>"
             for label, key in [
@@ -219,6 +209,22 @@ def build(db, repository, folder, person, analysis=None):
                 f'<li><a href="../evidence/{text(source)}/pr-{number}.html#{anchor}">'
                 f'{text(source)} #{number}</a>{detail}</li>'
             )
+        pr_count = len({(source, number) for source, number, _ in seen})
+        citation = (
+            f'<span class="card-citations">{pr_count} cited {"PR" if pr_count == 1 else "PRs"}</span>'
+            if pr_count else ""
+        )
+        navigation.append(
+            f'<li><a class="skill-card" href="principles/{filename}">'
+            f'<div class="icon-slot"><img class="card-icon" src="assets/icons/{icon}.svg" '
+            'alt="" width="48" height="48"></div>'
+            '<div class="card-content">'
+            f'<div class="card-meta"><span class="card-category">{category}</span>'
+            f'<span class="card-number" aria-hidden="true">{index:02d}</span></div>'
+            f'<h3>{text(title)}</h3><p class="conclusion">{conclusion}</p>'
+            f'<div class="card-footer">{citation}'
+            '<span class="card-arrow" aria-hidden="true">→</span></div></div></a></li>'
+        )
         detail_pages[filename] = page(
             title,
             '<p class="breadcrumb"><a href="../index.html">← Back to profile</a></p>',
