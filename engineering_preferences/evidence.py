@@ -4,6 +4,8 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import sqlite3
 
+from . import records
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS pulls (
     repository TEXT NOT NULL, number INTEGER NOT NULL,
@@ -22,7 +24,8 @@ CREATE TABLE IF NOT EXISTS model_cache (
 def connect(path):
     path.parent.mkdir(parents=True, exist_ok=True)
     database = sqlite3.connect(path)
-    database.executescript(SCHEMA)
+    database.executescript(SCHEMA + records.SCHEMA)
+    records.backfill(database)
     return database
 
 
@@ -57,6 +60,7 @@ def collect(database, github, repository, limit, *, resume=False, workers=1):
                         "ON CONFLICT(repository, number) DO UPDATE SET payload=excluded.payload",
                         (repository, number, json.dumps(payload)),
                     )
+                    records.save_change(database, records.github_record(repository, payload))
                 completed += 1
             if failure is not None:
                 raise failure
@@ -82,45 +86,56 @@ def comment_context(comment, accounts):
 
 
 def discussions(database, repositories, person, limit):
-    accounts = {value.casefold() for value in person.get("github", [])}
-    emails = {value.casefold() for value in person.get("emails", [])}
-    active_repositories = set(repositories)
-    count = 0
-    rows = database.execute(
-        "SELECT repository, payload FROM pulls ORDER BY repository, number DESC"
+    configured = set(repositories)
+    changes = (
+        record for record in records.all_changes(database)
+        if record["provider"] == "github" and record["repository"] in configured
     )
-    for repository, payload in rows:
-        if repository not in active_repositories:
-            continue
-        evidence = json.loads(payload)
+    yield from change_discussions(changes, set(records.identities(person)), limit)
+
+
+def change_discussions(changes, identities, limit=None):
+    emails = {value for kind, _, value in identities if kind == "email"}
+    count = 0
+    for record in changes:
+        accounts = {
+            value for kind, host, value in identities
+            if kind == record["provider"] and host == record["host"]
+        }
+        evidence = record["payload"]
         pull = evidence["pull"]
         pull_url = pull["html_url"]
         threads = {}
         for comment in evidence["inline"]:
-            root = comment.get("in_reply_to_id") or comment["id"]
+            root = comment.get("thread_id") or comment.get("in_reply_to_id") or comment["id"]
             threads.setdefault(root, []).append(comment)
 
         matched_commits = []
         commits = []
-        for record in evidence["commits"]:
-            commit = record["commit"]
+        for revision in evidence["commits"]:
+            commit = revision["commit"]
             author = commit.get("author") or {}
             item = {
-                "sha": record["sha"],
-                "url": record.get("html_url"),
+                "sha": revision["sha"],
+                "url": revision.get("html_url"),
                 "message": commit["message"][:600],
                 "author_date": author.get("date"),
             }
             commits.append(item)
             if ((author.get("email") or "").casefold() in emails
-                    or (record.get("author") or {}).get("login", "").casefold() in accounts):
+                    or (revision.get("author") or {}).get("login", "").casefold() in accounts):
                 matched_commits.append(item)
 
-        general = evidence["discussion"] + evidence["reviews"]
-        proposed = list(threads.values())
+        general = []
+        for comment in evidence["discussion"] + evidence["reviews"]:
+            if comment.get("thread_id"):
+                threads.setdefault(comment["thread_id"], []).append(comment)
+            else:
+                general.append(comment)
+        proposed = list(threads.items())
         if general or matched_commits or login(pull).casefold() in accounts:
-            proposed.append(general)
-        for thread in proposed:
+            proposed.append(("general", general))
+        for thread_id, thread in proposed:
             entries = sorted(
                 (comment_context(comment, accounts) for comment in thread),
                 key=lambda comment: comment["created_at"] or "",
@@ -136,6 +151,10 @@ def discussions(database, repositories, person, limit):
                      or file.get("previous_filename") in paths]
             yield {
                 "pr": pull_url,
+                "context_id": records.opaque("context", record["id"], thread_id),
+                "source_id": record["id"],
+                "repository_id": record["repository_id"],
+                "provider": record["provider"],
                 "title": pull["title"],
                 "description": (pull.get("body") or "")[:4000],
                 "authored_pr": login(pull).casefold() in accounts,

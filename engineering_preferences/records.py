@@ -1,0 +1,110 @@
+"""Provider-aware evidence and explicit person associations."""
+
+import hashlib
+import json
+from datetime import datetime, timezone
+
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS changes (
+    id TEXT PRIMARY KEY, repository_id TEXT NOT NULL, provider TEXT NOT NULL,
+    host TEXT NOT NULL, repository TEXT NOT NULL, number INTEGER NOT NULL,
+    updated_at TEXT, payload TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS changes_repository ON changes(provider, host, repository, number);
+CREATE TABLE IF NOT EXISTS observations (
+    person TEXT NOT NULL, id TEXT NOT NULL, context_id TEXT,
+    provenance TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(person, id, provenance)
+);
+CREATE INDEX IF NOT EXISTS observation_context ON observations(person, context_id);
+CREATE TABLE IF NOT EXISTS person_identities (
+    person TEXT NOT NULL, kind TEXT NOT NULL, host TEXT NOT NULL, value TEXT NOT NULL,
+    PRIMARY KEY(person, kind, host, value)
+);
+CREATE TABLE IF NOT EXISTS dataset_metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+"""
+
+
+def canonical(value):
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def opaque(*parts):
+    return hashlib.sha256(canonical(parts).encode("utf-8")).hexdigest()
+
+
+def change_record(provider, host, repository, stable_repository, payload):
+    repository_id = opaque("repository", provider, host, str(stable_repository))
+    pull = payload["pull"]
+    number = int(pull["number"])
+    return {
+        "id": opaque("change", repository_id, number), "repository_id": repository_id,
+        "provider": provider, "host": host, "repository": repository, "number": number,
+        "updated_at": pull.get("updated_at"), "payload": payload,
+    }
+
+
+def github_record(repository, payload):
+    base = (payload["pull"].get("base") or {}).get("repo") or {}
+    return change_record("github", "github.com", repository, base.get("id") or repository, payload)
+
+
+def timestamp(value):
+    if not value:
+        return None
+    try:
+        date = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return date.astimezone(timezone.utc) if date.tzinfo else None
+
+
+def save_change(db, record, *, imported=False):
+    old = db.execute("SELECT updated_at, payload FROM changes WHERE id=?", (record["id"],)).fetchone()
+    payload = canonical(record["payload"])
+    if old and canonical(json.loads(old[1])) == payload:
+        return "unchanged"
+    if old and imported:
+        earlier, later = timestamp(old[0]), timestamp(record["updated_at"])
+        if earlier is None or later is None or later <= earlier:
+            return "conflicting"
+    db.execute(
+        """INSERT INTO changes VALUES (:id,:repository_id,:provider,:host,:repository,:number,:updated_at,:payload)
+           ON CONFLICT(id) DO UPDATE SET repository=excluded.repository,
+           updated_at=excluded.updated_at,payload=excluded.payload""",
+        {**record, "payload": payload},
+    )
+    return "updated" if old else "new"
+
+
+def backfill(db):
+    if db.execute("SELECT 1 FROM dataset_metadata WHERE key='github_backfill_v1'").fetchone():
+        return
+    with db:
+        for repository, payload in db.execute("SELECT repository,payload FROM pulls"):
+            save_change(db, github_record(repository, json.loads(payload)), imported=True)
+        db.execute("INSERT OR IGNORE INTO dataset_metadata VALUES ('github_backfill_v1','1')")
+
+
+def all_changes(db):
+    columns = ("id", "repository_id", "provider", "host", "repository", "number", "updated_at", "payload")
+    for row in db.execute("SELECT " + ",".join(columns) + " FROM changes ORDER BY id"):
+        yield dict(zip(columns, (*row[:-1], json.loads(row[-1]))))
+
+
+def identities(person):
+    for login in person.get("github", []):
+        yield ("github", "github.com", login.casefold())
+    for host, logins in person.get("gitlab", {}).items():
+        for login in logins:
+            yield ("gitlab", host.casefold(), login.casefold())
+    for email in person.get("emails", []):
+        yield ("email", "", email.casefold())
+
+
+def saved_identities(db, person, configuration):
+    result = set(identities(configuration))
+    result.update(db.execute(
+        "SELECT kind,host,value FROM person_identities WHERE person=?", (person,),
+    ))
+    return result
