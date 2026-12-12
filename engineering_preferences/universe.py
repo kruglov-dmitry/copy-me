@@ -111,10 +111,13 @@ def export(db, folder, person, analysis=None, *, principles=None):
     (output / "data.json").write_text(data + "\n", encoding="utf-8")
     # Inline the same JSON so the map also opens directly from a local file.
     template = (WEB / "index.html").read_text(encoding="utf-8")
-    html = template.replace("__PERSON__", escape(person)).replace("__DATA__", data.replace("<", "\\u003c"))
+    script = (WEB / "universe.js").read_text(encoding="utf-8")
+    status = ("Enable JavaScript to explore the map, or open List view."
+              if categories else "This report contains no synthesized principles to display.")
+    html = (template.replace("__MAP_STATUS__", status).replace("__MAP_SCRIPT__", script)
+            .replace("__DATA__", data.replace("<", "\\u003c")).replace("__PERSON__", escape(person), 1))
     (output / "index.html").write_text(html, encoding="utf-8")
-    for filename in ("universe.css", "universe.js"):
-        shutil.copyfile(WEB / filename, output / filename)
+    shutil.copyfile(WEB / "universe.css", output / "universe.css")
     shutil.copytree(WEB / "assets", output / "assets", dirs_exist_ok=True)
     print(f"Exported {len(categories)} categories and {len(relationships)} relationships to {output}.")
 

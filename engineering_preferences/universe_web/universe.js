@@ -173,6 +173,11 @@ function select(index) {
 
 function overview() {
   highlight(null);
+  if (!data.categories.length) {
+    panel.replaceChildren(heading("No principles to display"),
+      html("p", "This report contains no synthesized principles. Check the analysis JSON used to generate it."));
+    return;
+  }
   const list = html("ul");
   data.categories.forEach((category, index) => {
     const item = html("li");
