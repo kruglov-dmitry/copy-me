@@ -30,7 +30,7 @@ Include an optional procedure array of strings for a repeatable, evidence-backed
 agent procedure. Omit it when a skill would add no value."""
 
 
-def model_call(database, model, prompt, evidence, validate):
+def model_call(database, model, prompt, evidence, validate, *, on_request=None):
     request = json.dumps({
         "model": model["id"], "instructions": prompt, "evidence": evidence
     }, ensure_ascii=False)
@@ -45,10 +45,14 @@ def model_call(database, model, prompt, evidence, validate):
     if row:
         result = json.loads(row[0])
         validate(result)
+        if on_request:
+            on_request(True)
         return result
 
     if model.get("authorized_for_repository_data") is not True:
         raise ValueError("Authorize the configured model for repository data before analysis.")
+    if on_request:
+        on_request(False)
     completed = subprocess.run(
         model["command"], input=request, capture_output=True, text=True,
         check=True, timeout=model.get("timeout_seconds", 180),

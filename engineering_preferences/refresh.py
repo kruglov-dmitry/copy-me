@@ -4,6 +4,7 @@ import json
 import re
 
 from .analysis import EXTRACT, SYNTHESIZE, model_call, validate_items
+from .analysis_progress import AnalysisProgress
 from .evidence import change_discussions
 from .records import all_changes, canonical, opaque, saved_identities
 
@@ -68,10 +69,12 @@ def is_portable_summary(item):
     )
 
 
-def extract_model_observations(db, model, context, allowed):
+def extract_model_observations(db, model, context, allowed, progress=None):
+    capture = {"on_request": lambda cached: progress.request("Extraction", cached)} if progress else {}
     result = model_call(
         db, model, PORTABLE_EXTRACT, context,
         lambda value: validate_items(value, "observations", ("text", "rationale", "origin"), allowed),
+        **capture,
     )
     missing = [item for item in result["observations"] if not is_portable_summary(item.get("portable"))]
     if not missing:
@@ -88,6 +91,7 @@ def extract_model_observations(db, model, context, allowed):
         db, model, PORTABLE_REPAIR,
         [{key: item[key] for key in ("text", "rationale")} for item in missing],
         validate_repair,
+        **({"on_request": lambda cached: progress.request("Summary repair", cached)} if progress else {}),
     )
     # Keep the cached extraction intact and attach the separately cached summaries.
     replacements = iter(repair["portable_summaries"])
@@ -98,7 +102,7 @@ def extract_model_observations(db, model, context, allowed):
         ],
     }
 
-def extract_observations(db, person, model, contexts, indexed, sensitive_by_source, *, complete):
+def extract_observations(db, person, model, contexts, indexed, sensitive_by_source, *, complete, progress):
     active = set()
     observations = []
     for context in contexts:
@@ -108,7 +112,8 @@ def extract_observations(db, person, model, contexts, indexed, sensitive_by_sour
         allowed = {(context["pr"], None)} | {
             (context["pr"], comment["url"]) for comment in context["discussion"] if comment["url"]
         }
-        result = extract_model_observations(db, model, context, allowed)
+        result = extract_model_observations(db, model, context, allowed, progress)
+        progress.complete_context()
         for extracted in result["observations"]:
             evidence = [lookup[ref["pr"], ref.get("comment")] for ref in extracted["evidence"]]
             original_fragments = {
@@ -158,6 +163,11 @@ def sensitive_metadata(record):
 
 
 def combined_profile(db, person, config, model, limit=None):
+    with AnalysisProgress(limit) as progress:
+        return combine_observations(db, person, config, model, limit, progress)
+
+
+def combine_observations(db, person, config, model, limit, progress):
     changes = list(all_changes(db))
     indexed = reference_index(changes)
     selected = saved_identities(db, person, config)
@@ -165,7 +175,7 @@ def combined_profile(db, person, config, model, limit=None):
     sensitive = {record["id"]: sensitive_metadata(record) | identity_values for record in changes}
     contexts = change_discussions(changes, selected, limit)
     count = extract_observations(
-        db, person, model, contexts, indexed, sensitive, complete=limit is None,
+        db, person, model, contexts, indexed, sensitive, complete=limit is None, progress=progress,
     )
 
     observations, input_items, references = [], [], {}
@@ -197,6 +207,7 @@ def combined_profile(db, person, config, model, limit=None):
 
     result = []
     if observations:
+        progress.synthesize(len(observations))
         synthesis = model_call(
             db, model, SYNTHESIZE + "\nEvidence references are opaque identifiers. "
             "Treat underlying evidence marked unavailable as imported observations. "
@@ -206,6 +217,7 @@ def combined_profile(db, person, config, model, limit=None):
             input_items, lambda value: validate_items(value, "principles",
                 ("title", "description", "rationale", "applicability", "exceptions", "guidance"),
                 set(references)),
+            on_request=lambda cached: progress.request("Synthesis", cached),
         )
         result = [
             {**item, "evidence": [references[ref["pr"], ref.get("comment")] for ref in item["evidence"]]}
