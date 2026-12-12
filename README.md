@@ -1,18 +1,150 @@
 # Engineering preferences extraction
 
-The CLI collects GitHub PR evidence, extracts observations using a configured model, and renders an evidence-backed Markdown profile.
+Copy-me collects GitHub pull requests and GitLab merge requests, extracts
+engineering observations, and generates a local engineering profile.
 
-Install with `python -m pip install .`. Collection requires an authenticated `gh` CLI. Copy `evidence.example.yml` to `evidence.yml`, then configure repositories and the person's GitHub aliases and Git author emails.
+## GitLab quickstart
+
+### 1. Install copy-me
+
+Run these commands from a checkout containing the portable CLI. The virtual
+environment makes both `copy-me` and the bundled model adapter available.
 
 ```sh
-engineering-preferences collect --max-prs 200
-engineering-preferences analyze engineer --limit 75 --output analysis.json
-engineering-preferences generate analysis.json --output profile.md
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install .
+copy-me --help
 ```
 
-Omit `--max-prs` to scan all PRs, or increase it if the pilot yields too few matching discussions. Repeated collection replaces the saved evidence for each collected PR. The analysis limit counts matching inline threads and PR-level discussions or contribution contexts. Check the actual mix before interpreting the profile. Add `--skills-dir skills` to the generate command to export any repeatable procedures.
+For collection and transfer as a standalone tool, run `uv tool install .`
+from the checkout. Once the portable CLI is available on the target branch,
+you can install directly with
+`uv tool install 'git+https://github.com/kruglov-dmitry/copy-me.git'`.
+If you use the bundled model adapter with an isolated tool install, set the
+first element of `model.command` to the absolute path of that tool's Python
+interpreter. On macOS and Linux, locate the tool environment under the
+directory printed by `uv tool dir`. [uv tools guide](https://docs.astral.sh/uv/guides/tools/)
+
+### 2. Sign in to GitLab
+
+Install `glab` and sign in on the machine that can access the repositories.
+Use your corporate hostname for a self-hosted instance, or `gitlab.com` for
+GitLab.com. [GitLab CLI sign-in](https://docs.gitlab.com/cli/auth/login/)
+
+```sh
+glab auth login --hostname gitlab.example.com
+glab auth status --hostname gitlab.example.com
+```
+
+### 3. Configure and collect
+
+Copy `evidence.example.yml` to `evidence.yml`, or create it in the directory
+where you will run copy-me. Replace the sample hostname, project path, and
+login. Use the same hostname under the project and the person's GitLab
+accounts. Collection requires GitLab credentials and can run before you
+configure a model.
+
+```yaml
+database: evidence.sqlite3
+gitlab_repositories:
+  gitlab.example.com:
+    - group/subgroup/project
+people:
+  engineer:
+    name: Display Name
+    gitlab:
+      gitlab.example.com: [work-login]
+```
+
+```sh
+copy-me collect --provider gitlab --host gitlab.example.com
+```
+
+Add `--repository group/subgroup/project` to select one project or
+`--max-prs 20` to try a small batch. Omit the limit to collect all available
+merge requests. Add `--resume` to reuse requests with unchanged provider
+timestamps. Run without it when you want to recheck older discussions.
+Use `copy-me --config /path/to/evidence.yml collect --provider gitlab`
+to select a config outside the current directory. Relative database paths
+are resolved from that config file.
+
+### 4. Generate reports on the collection machine
+
+Add a model configuration to the YAML file and configure an authorized
+endpoint as described in [Model adapter](#model-adapter). Then run:
+
+```sh
+copy-me refresh engineer --output profiles/engineer --skills
+```
+
+Open `profiles/engineer/index.html` for the HTML profile,
+`profiles/engineer/universe/index.html` for Engineering Universe, or
+`profiles/engineer/profile.md` for Markdown. The same directory contains
+`analysis.json`, `changelog.md`, and any skills generated with `--skills`.
+Refresh uses all matching saved evidence and reuses cached extraction for
+unchanged inputs. For a smaller initial analysis, use
+`copy-me analyze engineer --limit 75 --output analysis.json`.
+
+### 5. Export to another machine
+
+Choose one of the following workflows.
+
+**Collected evidence** includes original merge requests, comments, commits,
+diffs, and identity associations. This lets the receiving machine do the
+analysis without access to the original GitLab instance.
+
+```sh
+copy-me export transfer-evidence --mode evidence --person engineer
+copy-me inspect transfer-evidence --records
+```
+
+**Extracted observations** include sanitized summaries and opaque identifiers.
+Run `analyze` or `refresh` on the source machine first. This mode excludes
+original discussions, code, repository names, private URLs, commit hashes,
+and participant identities by default. `--include-source-metadata` explicitly
+adds available repository names and citation URLs.
+
+```sh
+copy-me analyze engineer
+copy-me export transfer-observations --mode observations --person engineer
+copy-me inspect transfer-observations --records
+```
+
+Each bundle contains `manifest.json` and `records.jsonl.gz`. Inspect the bundle
+locally before transferring the directory. Both raw evidence and derived
+summaries may require organizational authorization to transfer.
+
+### 6. Import and refresh the combined profile
+
+On the receiving machine, install copy-me and create a local `people` entry for
+the same person, or reuse their existing entry. The local key can differ
+from the source key. To combine with existing GitHub evidence, point the
+receiver's config at its existing SQLite database.
+
+```sh
+copy-me import /path/to/transfer-observations --person engineer
+copy-me refresh engineer --output profiles/engineer --skills
+```
+
+Use the evidence bundle path instead if transferring original records.
+Import works with empty or existing SQLite databases. It maps the source
+person to the chosen local key and reports new, updated, unchanged, and
+conflicting records. Reimporting the same bundle does not add duplicates.
+Refresh combines local and imported observations and marks citations whose
+original evidence is unavailable locally. Import and refresh need no GitLab
+connection. Refresh still requires an authorized model.
 
 ## Model adapter
+
+Add this block to `evidence.yml` when you are ready to analyze:
+
+```yaml
+model:
+  id: provider/model-version
+  command: [python, -m, engineering_preferences.model_adapter]
+  authorized_for_repository_data: false
+```
 
 The example uses the bundled adapter. Set `ENGINEERING_MODEL_ENDPOINT` to the full chat-completions URL of your authorized provider and set `ENGINEERING_MODEL_TOKEN` if required. The endpoint must support JSON object responses. Use the Python executable from the same environment where you installed the CLI.
 
@@ -24,10 +156,10 @@ The evidence database, analysis JSON and generated report may contain confidenti
 
 For a checkout without GitHub API access, set `local_repositories` to a list
 of checkout paths and configure the person's Git author emails. Then run
-`engineering-preferences collect --person engineer --max-commits 75`.
+`copy-me collect --person engineer --max-commits 75`.
 The analysis and generation commands are the same. Local inputs use non-merge
 commits, messages and bounded diffs from local refs. Reports cite commit SHAs.
-PR discussions require GitHub collection.
+PR and MR discussions require the corresponding provider collector.
 
 ## Local HTML dashboard
 
@@ -55,7 +187,7 @@ contain private repository evidence.
 
 ## Engineering Universe
 
-Generate an interactive map from the first seven curated principles:
+Generate an interactive map from the full set of curated or synthesized principles:
 
 ```sh
 python -m engineering_preferences.universe --folder ./my-report --person "Engineer Name"
@@ -79,3 +211,11 @@ people:
 
 Theme choices are `auto`, `workstation`, `architect`, `observatory`,
 `laboratory`, `control-room`, and `none`. Use `none` for a plain header.
+
+## Add GitHub evidence
+
+Add `repositories: [owner/repository]` to the same config and the person's
+`github: [github-login]` to their entry under `people`. Authenticate with
+`gh`, run `copy-me collect --provider github`, then refresh the same profile.
+Existing GitHub evidence is indexed into the provider-aware store when the CLI
+opens an older database.

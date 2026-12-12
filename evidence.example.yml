@@ -1,9 +1,13 @@
 repositories:
   - owner/repository
+# gitlab_repositories:
+#   gitlab.example.com: [group/subgroup/project]
 database: evidence.sqlite3
 people:
   engineer:
     github: [current-handle, previous-handle]
+    # gitlab:
+    #   gitlab.example.com: [work-login]
     emails: [engineer@example.com]
 model:
   id: provider/model-version
