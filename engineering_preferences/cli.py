@@ -85,9 +85,8 @@ def model_config(config):
     if not isinstance(model, dict) or not isinstance(model.get("id"), str):
         raise ValueError("Configure a model id and command.")
     command = model.get("command")
-    if not isinstance(command, list) or not command or any(
-        not isinstance(part, str) or not part for part in command
-    ):
+    if (not isinstance(command, list) or not command
+            or any(not isinstance(part, str) for part in command) or not command[0].strip()):
         raise ValueError("Set model.command to a list containing the executable and arguments.")
     return model
 
