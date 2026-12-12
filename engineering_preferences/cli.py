@@ -84,8 +84,16 @@ def person_config(config, name):
 
 def model_config(config):
     model = config.get("model")
-    if not isinstance(model, dict) or not isinstance(model.get("id"), str):
-        raise ValueError("Configure a model id and command.")
+    if not isinstance(model, dict):
+        raise ValueError("Configure model.id and model.command in the YAML configuration.")
+    model_id = model.get("id")
+    if not isinstance(model_id, str) or not model_id.strip():
+        raise ValueError("Set model.id in the YAML configuration to a model supported by model.command.")
+    if model_id.strip() == "provider/model-version":
+        raise ValueError(
+            "Replace the example model.id 'provider/model-version' in the YAML configuration "
+            "with a model supported by model.command, such as 'claude-opus-5-5' for the Claude adapter."
+        )
     command = model.get("command")
     if (not isinstance(command, list) or not command
             or any(not isinstance(part, str) for part in command) or not command[0].strip()):
