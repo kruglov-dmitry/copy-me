@@ -9,15 +9,6 @@ const nodeLayer = document.querySelector("#nodes");
 const edgeLayer = document.querySelector("#edges");
 const ns = "http://www.w3.org/2000/svg";
 const positions = [[450, 82], [679, 158], [736, 333], [583, 467], [317, 467], [164, 333], [221, 158]];
-const glyphs = [
-  ["011110","010010","110011","100001","100001","111111"],
-  ["111000","101000","111110","001010","001111","000101"],
-  ["011110","010010","110011","100101","101001","111111"],
-  ["001100","011110","111111","011110","001100","000000"],
-  ["110011","110011","011110","001100","011110","110011"],
-  ["000100","001100","011111","110110","001100","001000"],
-  ["001100","011110","111111","111111","100001","111111"],
-];
 let active = null;
 let scale = 1;
 let offset = {x: 0, y: 0};
@@ -60,14 +51,11 @@ const nodes = data.categories.map((category, index) => {
   group.append(svgElement("path", {
     d: "M-81 -45H81v6h6v78h-6v6H-81v-6h-6v-78h6z", class: "plate",
   }));
-  const glyph = svgElement("g", {
-    transform: "translate(-12 -34)", fill: "currentColor", class: "glyph",
-    "shape-rendering": "crispEdges", "aria-hidden": true,
+  const icon = svgElement("image", {
+    href: category.icon, x: -18, y: -38, width: 36, height: 36,
+    class: "node-icon", "aria-hidden": true,
   });
-  glyphs[index].forEach((row, py) => [...row].forEach((pixel, px) => {
-    if (pixel === "1") glyph.append(svgElement("rect", {x: px * 4, y: py * 4, width: 4, height: 4}));
-  }));
-  group.append(glyph,
+  group.append(icon,
     svgElement("text", {class: "name", y: 10, "text-anchor": "middle"}, category.name),
     svgElement("text", {class: "count", y: 31, "text-anchor": "middle"}, `${category.discussion_count} discussions`));
   group.addEventListener("click", () => select(index));

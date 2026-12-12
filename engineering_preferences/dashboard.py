@@ -28,6 +28,13 @@ CARD_STYLES = {
 }
 
 
+def card_style(title):
+    return next(
+        (style for prefix, style in CARD_STYLES.items() if title.casefold().startswith(prefix)),
+        ("Engineering", "default"),
+    )
+
+
 def text(value):
     return escape(str(value or ""))
 
@@ -39,9 +46,17 @@ def github_link(url, label):
     return text(label)
 
 
-def page(title, intro, content, asset_prefix="", profile_summary=None):
+def page(title, intro, content, asset_prefix="", profile_summary=None, icon=None):
     if profile_summary is None:
-        heading = f'{intro}<h1>{text(title)}</h1>'
+        title_block = f'<h1>{text(title)}</h1>'
+        if icon:
+            title_block = (
+                '<div class="entry-heading"><div class="icon-slot">'
+                f'<img class="card-icon" src="{asset_prefix}assets/icons/{icon}.png" '
+                'alt="" width="64" height="64"></div>'
+                f'{title_block}</div>'
+            )
+        heading = f'{intro}{title_block}'
         layout = "wrap entry"
     else:
         heading = (
@@ -183,10 +198,7 @@ def build(db, repository, folder, person, analysis=None):
         title = principle["title"]
         conclusion = text(principle["principle"])
         filename = f"principle-{index}.html"
-        category, icon = next(
-            (style for prefix, style in CARD_STYLES.items() if title.casefold().startswith(prefix)),
-            ("Engineering", "default"),
-        )
+        category, icon = card_style(title)
         fields = "".join(
             f"<dt>{label}</dt><dd>{text(principle[key])}</dd>"
             for label, key in [
@@ -216,8 +228,8 @@ def build(db, repository, folder, person, analysis=None):
         )
         navigation.append(
             f'<li><a class="skill-card" href="principles/{filename}">'
-            f'<div class="icon-slot"><img class="card-icon" src="assets/icons/{icon}.svg" '
-            'alt="" width="48" height="48"></div>'
+            f'<div class="icon-slot"><img class="card-icon" src="assets/icons/{icon}.png" '
+            'alt="" width="64" height="64"></div>'
             '<div class="card-content">'
             f'<div class="card-meta"><span class="card-category">{category}</span>'
             f'<span class="card-number" aria-hidden="true">{index:02d}</span></div>'
@@ -232,6 +244,7 @@ def build(db, repository, folder, person, analysis=None):
             f'<p>{conclusion}</p><dl>{fields}</dl>'
             f'<h2>Supporting evidence</h2><ul>{"".join(links)}</ul>',
             "../",
+            icon=icon,
         )
 
     pages = {

@@ -18,8 +18,8 @@
   --grid-gap: 16px;
   --card-padding: 20px;
   --card-gap: 18px;
-  --slot-size: 64px;
-  --sprite-size: 48px;
+  --slot-size: 78px;
+  --sprite-size: 64px;
   --border-subtle: #493930;
   --text-primary: #F0DDC4;
   --text-secondary: #C0AD9A;
@@ -50,6 +50,8 @@ body {
 }
 main { padding-block: 1.65rem 4rem; overflow-wrap: anywhere; }
 .entry { max-width: 53rem; }
+.entry-heading { display: flex; align-items: flex-start; gap: var(--card-gap); }
+.entry-heading .icon-slot { flex: 0 0 var(--slot-size); }
 h1, h2, h3 { line-height: 1.17; }
 h1, h2 { font-family: var(--display); }
 h1 { margin: 0; font-size: clamp(2rem, 5vw, 3rem); letter-spacing: -.035em; }
@@ -93,7 +95,7 @@ a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outli
   background: var(--slot-background);
   box-shadow: inset 1px 1px var(--slot-shadow);
 }
-.card-icon { width: var(--sprite-size); height: var(--sprite-size); image-rendering: pixelated; }
+.card-icon { width: var(--sprite-size); height: var(--sprite-size); object-fit: contain; image-rendering: pixelated; display: block; }
 .card-content { display: flex; flex-direction: column; align-self: stretch; }
 .card-meta { display: flex; justify-content: space-between; align-items: baseline; gap: .5rem; }
 .card-category { color: var(--accent); letter-spacing: .075em; }
@@ -129,7 +131,7 @@ summary { cursor: pointer; color: var(--accent); }
 }
 @media (max-width: 27rem) {
   .profile-intro { gap: .75rem; }
-  .skill-card { --card-padding: 16px; --card-gap: 14px; --slot-size: 56px; --sprite-size: 44px; }
+  .skill-card, .entry-heading { --card-padding: 16px; --card-gap: 14px; --slot-size: 60px; --sprite-size: 48px; }
   .avatar { width: 60px; height: 60px; }
   .topline small { letter-spacing: .045em; }
 }

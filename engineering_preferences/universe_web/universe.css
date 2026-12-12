@@ -44,11 +44,10 @@ a:hover { color: var(--amber); }
 .edge.dim { opacity: .15; }
 .node { cursor: pointer; outline: none; }
 .node .plate { fill: #221c1b; stroke: #94745b; stroke-width: 2; }
-.node .glyph { color: #b7cba8; }
+.node-icon { image-rendering: pixelated; }
 .node .name { fill: var(--ink); font-size: 18px; font-weight: 750; }
 .node .count { fill: #c5aa91; font-size: 14px; }
 .node:hover .plate, .node:focus-visible .plate, .node.selected .plate { stroke: var(--amber); fill: #352620; }
-.node.selected .glyph { color: var(--amber); }
 .node.related .plate { stroke: #a9c5a5; }
 .node.dim { opacity: .48; }
 .hub { fill: #c5aa91; text-anchor: middle; font-size: 12px; letter-spacing: 3px; }

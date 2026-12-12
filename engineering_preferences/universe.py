@@ -8,7 +8,7 @@ from pathlib import Path
 import shutil
 import sqlite3
 
-from .dashboard import ASSETS, evidence_page, evidence_reference, read_pull
+from .dashboard import ASSETS, card_style, evidence_page, evidence_reference, read_pull
 
 
 WEB = Path(__file__).with_name("universe_web")
@@ -55,6 +55,7 @@ def export(db, folder, person):
             }
         categories.append({
             "name": name, "discussion_count": len(evidence),
+            "icon": f"../assets/icons/{card_style(principle['title'])[1]}.png",
             "principle": {**principle, "evidence": list(evidence.values())},
         })
 
