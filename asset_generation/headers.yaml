@@ -1,0 +1,16 @@
+themes:
+  workstation:
+    description: Practical implementation and engineering craftsmanship
+    categories: {delivery: 3, readability: 2, reuse: 2, scope: 2}
+  architect:
+    description: Architectural structure and deliberate design
+    categories: {architecture: 3, reuse: 3, compatibility: 2, scope: 2}
+  observatory:
+    description: Exploration, reasoning and systems thinking
+    categories: {evidence: 3, architecture: 2, correctness: 2}
+  laboratory:
+    description: Experimentation, testing and verification
+    categories: {testing: 3, correctness: 3, evidence: 2}
+  control-room:
+    description: Operational reliability and system awareness
+    categories: {operations: 3, performance: 3, compatibility: 2, correctness: 1}

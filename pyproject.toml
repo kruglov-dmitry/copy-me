@@ -13,7 +13,7 @@ requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.package-data]
-engineering_preferences = ["universe_web/*", "universe_web/assets/*", "profile_assets/*.css", "profile_assets/icons/avatar.svg", "profile_assets/icons/*.png", "profile_assets/fonts/*"]
+engineering_preferences = ["universe_web/*", "universe_web/assets/*", "profile_assets/*.css", "profile_assets/icons/avatar.svg", "profile_assets/icons/*.png", "profile_assets/fonts/*", "profile_assets/headers/*.webp", "profile_assets/headers/themes.json"]
 
 [dependency-groups]
 dev = ["Pillow>=11,<13"]

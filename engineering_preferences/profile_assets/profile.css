@@ -135,3 +135,61 @@ summary { cursor: pointer; color: var(--accent); }
   .avatar { width: 60px; height: 60px; }
   .topline small { letter-spacing: .045em; }
 }
+
+.principle-entry .entry-heading { align-items: center; margin-bottom: 1.5rem; }
+.principle-entry .entry-heading h1 {
+  margin: .2rem 0 0;
+  font-size: clamp(1.55rem, 3.8vw, 2.45rem);
+  letter-spacing: -.025em;
+}
+.entry-label, .evidence-label {
+  margin: 0;
+  letter-spacing: .075em;
+  text-transform: uppercase;
+  font-size: .75rem;
+}
+.entry-label { color: var(--accent); }
+.evidence-label { color: var(--text-muted); }
+.skillbook-section { margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--border-subtle); }
+.skillbook-section h2 { margin: 0 0 .75rem; color: var(--accent-warm); font-size: 1.35rem; }
+.skillbook-section h2::before { content: "▸ "; }
+.skillbook-section .classification { margin: 0 0 .35rem; }
+.entry-conclusion { margin: 0; color: var(--text-primary); }
+.skillbook-section dl { border: 0; padding: 0; margin: .9rem 0 0; }
+.skillbook-section dd:last-child { margin-bottom: 0; }
+.evidence-block, .guidance-block { padding: .8rem 1rem; border: 1px solid var(--border-subtle); }
+.evidence-block { background: var(--surface); }
+.evidence-block ul { margin: .45rem 0 0; }
+.guidance-block { color: var(--accent); background: #25291f; border-color: #505e45; }
+.guidance-block p { margin: 0; }
+
+.profile-header-content { display: flex; align-items: center; gap: inherit; position: relative; }
+.profile-with-art {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  min-height: 204px;
+  padding-block: .35rem;
+}
+.profile-header-art {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: min(64%, 720px);
+  height: 100%;
+  object-fit: cover;
+  object-position: right center;
+  filter: brightness(.78) saturate(.87);
+  opacity: .9;
+  mask-image: linear-gradient(to right, transparent 2%, #000 48%),
+              linear-gradient(to bottom, transparent, #000 9%, #000 82%, transparent);
+  mask-composite: intersect;
+  pointer-events: none;
+  z-index: -1;
+}
+@media (max-width: 62rem) {
+  .profile-header-art { width: 58%; opacity: .73; }
+}
+@media (max-width: 48rem) {
+  .profile-with-art { min-height: 0; padding-block: .15rem .95rem; }
+  .profile-header-art { display: none; }
+}

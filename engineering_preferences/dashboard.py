@@ -1,7 +1,7 @@
 """Render a static evidence dashboard from curated claims and SQLite records."""
 
 import argparse
-from collections import defaultdict
+from collections import Counter, defaultdict
 from contextlib import closing
 from html import escape
 import json
@@ -35,6 +35,31 @@ def card_style(title):
     )
 
 
+def header_themes():
+    return json.loads((ASSETS / "headers" / "themes.json").read_text(encoding="utf-8"))
+
+
+def select_header_theme(principles, requested="auto"):
+    themes = header_themes()
+    if requested == "none":
+        return None
+    if requested != "auto":
+        if requested not in themes:
+            raise ValueError(f"Unknown header theme {requested!r}. Choose auto, none, or {', '.join(themes)}.")
+        return requested
+    counts = Counter(card_style(item["title"])[1] for item in principles)
+    scores = {
+        name: sum(counts[category] * weight for category, weight in theme["categories"].items())
+        for name, theme in themes.items()
+    }
+    # Stable ties follow manifest order. With no recognized categories, use the workstation.
+    return max(scores, key=scores.get) if any(scores.values()) else "workstation"
+
+
+def copy_profile_assets(folder):
+    shutil.copytree(ASSETS, folder / "assets", dirs_exist_ok=True, ignore=shutil.ignore_patterns("headers"))
+
+
 def text(value):
     return escape(str(value or ""))
 
@@ -46,7 +71,30 @@ def github_link(url, label):
     return text(label)
 
 
-def page(title, intro, content, asset_prefix="", profile_summary=None, icon=None):
+def profile_summary(principles, repositories):
+    summary = f'{principles} {"principle" if principles == 1 else "principles"}'
+    if repositories:
+        summary += f' · {repositories} {"repository" if repositories == 1 else "repositories"}'
+    return summary
+
+
+def profile_heading(title, profile_summary, header_art, profile_asset_path):
+    art = (
+        f'<img class="profile-header-art" src="{text(header_art)}" alt="" width="2172" height="724">'
+        if header_art else ""
+    )
+    return (
+        f'<div class="profile-intro{" profile-with-art" if art else ""}">{art}'
+        '<div class="profile-header-content">'
+        f'<img class="avatar" src="{text(profile_asset_path)}icons/avatar.svg" '
+        'alt="" width="72" height="72"><div>'
+        f'<h1>{text(title)}</h1><p class="subtitle">Engineering principles</p>'
+        f'<p class="profile-meta">{text(profile_summary)}</p></div></div></div>'
+    )
+
+
+def page(title, intro, content, asset_prefix="", profile_summary=None, icon=None,
+         entry_label=None, header_art=None, profile_asset_path="assets/"):
     if profile_summary is None:
         title_block = f'<h1>{text(title)}</h1>'
         if icon:
@@ -54,23 +102,18 @@ def page(title, intro, content, asset_prefix="", profile_summary=None, icon=None
                 '<div class="entry-heading"><div class="icon-slot">'
                 f'<img class="card-icon" src="{asset_prefix}assets/icons/{icon}.png" '
                 'alt="" width="64" height="64"></div>'
-                f'{title_block}</div>'
+                f'<div><p class="entry-label">{text(entry_label)}</p>{title_block}</div></div>'
             )
         heading = f'{intro}{title_block}'
-        layout = "wrap entry"
+        layout = "wrap entry principle-entry" if icon else "wrap entry"
     else:
-        heading = (
-            '<div class="profile-intro"><img class="avatar" src="assets/icons/avatar.svg" '
-            'alt="" width="72" height="72"><div>'
-            f'<h1>{text(title)}</h1><p class="subtitle">Engineering principles</p>'
-            f'<p class="profile-meta">{text(profile_summary)}</p></div></div>'
-        )
+        heading = profile_heading(title, profile_summary, header_art, profile_asset_path)
         layout = "wrap"
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{text(title)} | Engineering profile</title>
-<link rel="stylesheet" href="{asset_prefix}assets/profile.css"></head>
+<link rel="stylesheet" href="{text(profile_asset_path if profile_summary is not None else asset_prefix + "assets/")}profile.css"></head>
 <body><header class="site-header"><div class="wrap topline">
 <span class="wordmark"><span aria-hidden="true">▣</span> copy-me</span>
 <small>Engineering profile</small></div></header>
@@ -186,11 +229,12 @@ def principles_from_analysis(analysis):
     return principles
 
 
-def build(db, repository, folder, person, analysis=None):
+def build(db, repository, folder, person, analysis=None, header_theme='auto'):
     if analysis is None:
         principles = json.loads((folder / "principles.json").read_text(encoding="utf-8"))
     else:
         principles = principles_from_analysis(analysis)
+    selected_theme = select_header_theme(principles, header_theme)
     references = defaultdict(set)
     navigation = []
     detail_pages = {}
@@ -203,7 +247,7 @@ def build(db, repository, folder, person, analysis=None):
             f"<dt>{label}</dt><dd>{text(principle[key])}</dd>"
             for label, key in [
                 ("Rationale", "rationale"), ("When it applies", "applicability"),
-                ("Exceptions", "exceptions"), ("Agent guidance", "guidance"),
+                ("Exceptions", "exceptions"),
             ]
         )
         links = []
@@ -237,14 +281,26 @@ def build(db, repository, folder, person, analysis=None):
             f'<div class="card-footer">{citation}'
             '<span class="card-arrow" aria-hidden="true">→</span></div></div></a></li>'
         )
+        evidence_list = (
+            f'<ul>{"".join(links)}</ul>' if links else '<p>No evidence citations available.</p>'
+        )
         detail_pages[filename] = page(
             title,
-            '<p class="breadcrumb"><a href="../index.html">← Back to profile</a></p>',
+            '<p class="breadcrumb"><a href="../index.html">← Engineering profile</a></p>',
+            '<section class="skillbook-section" aria-labelledby="entry-principle">'
+            '<h2 id="entry-principle">Principle</h2>'
             f'<p class="classification">{text(principle["classification"])}</p>'
-            f'<p>{conclusion}</p><dl>{fields}</dl>'
-            f'<h2>Supporting evidence</h2><ul>{"".join(links)}</ul>',
+            f'<p class="entry-conclusion">{conclusion}</p><dl>{fields}</dl></section>'
+            '<section class="skillbook-section" aria-labelledby="entry-evidence">'
+            '<h2 id="entry-evidence">Supporting evidence</h2>'
+            '<div class="evidence-block"><p class="evidence-label">Original review discussions</p>'
+            f'{evidence_list}</div></section>'
+            '<section class="skillbook-section" aria-labelledby="entry-guidance">'
+            '<h2 id="entry-guidance">Agent guidance</h2>'
+            f'<div class="guidance-block"><p>{text(principle["guidance"])}</p></div></section>',
             "../",
             icon=icon,
+            entry_label=f"{category} / Principle {index:02d}",
         )
 
     pages = {
@@ -277,17 +333,21 @@ def build(db, repository, folder, person, analysis=None):
         '<section class="repositories" aria-labelledby="repositories">'
         f'<div class="section-head"><h2 id="repositories">Repositories</h2></div>{repository_list}</section>'
     )
-    count = len(principles)
-    summary = f'{count} {"principle" if count == 1 else "principles"}'
-    if sources:
-        summary += f' · {len(sources)} {"repository" if len(sources) == 1 else "repositories"}'
+    summary = profile_summary(len(principles), len(sources))
     detail_folder = folder / "principles"
     detail_folder.mkdir(parents=True, exist_ok=True)
     for filename, document in detail_pages.items():
         (detail_folder / filename).write_text(document, encoding="utf-8")
-    shutil.copytree(ASSETS, folder / "assets", dirs_exist_ok=True)
+    copy_profile_assets(folder)
+    header = folder / "assets" / "profile-header.webp"
+    if selected_theme:
+        shutil.copyfile(ASSETS / "headers" / f"{selected_theme}.webp", header)
+    else:
+        header.unlink(missing_ok=True)
     (folder / "index.html").write_text(
-        page(person, "", content, profile_summary=summary), encoding="utf-8"
+        page(person, "", content, profile_summary=summary,
+             header_art="assets/profile-header.webp" if selected_theme else None),
+        encoding="utf-8",
     )
     print(f"Generated {len(detail_pages)} principle pages with {len(pages)} evidence pages.")
 
@@ -299,13 +359,26 @@ def main():
     parser.add_argument("--repository", help="Default repository for legacy evidence references")
     parser.add_argument("--person", help="Name shown on the dashboard")
     parser.add_argument("--analysis", type=Path, help="JSON output from the analyze command")
+    parser.add_argument("--header-theme", help="Override the configured profile theme")
+    parser.add_argument("--config", type=Path, default=Path("evidence.yml"))
+    parser.add_argument("--person-id", help="Key under people in the YAML configuration")
     args = parser.parse_args()
     analysis = json.loads(args.analysis.read_text(encoding="utf-8")) if args.analysis else None
     person = args.person or (analysis or {}).get("person")
     if not person:
         parser.error("--person is required for curated dashboards")
+    requested = args.header_theme
+    person_id = args.person_id or (analysis or {}).get("person") or person
+    if requested is None and (args.person_id or args.config.is_file()):
+        import yaml
+
+        config = yaml.safe_load(args.config.read_text(encoding="utf-8"))
+        configured = config.get("people", {}).get(person_id)
+        if args.person_id and configured is None:
+            parser.error(f"No person {person_id!r} in {args.config}")
+        requested = (configured or {}).get("profile", {}).get("header_theme")
     with closing(sqlite3.connect(args.database.resolve().as_uri() + "?mode=ro", uri=True)) as db:
-        build(db, args.repository, args.folder, person, analysis)
+        build(db, args.repository, args.folder, person, analysis, requested or "auto")
 
 
 if __name__ == "__main__":

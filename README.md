@@ -64,3 +64,18 @@ python -m engineering_preferences.universe --folder ./my-report --person "Engine
 Open `my-report/universe/index.html`. Export or move the entire report folder
 to preserve links to the list view and local evidence pages. The exported
 `data.json` is also embedded in the HTML so a local file needs no web server.
+
+The profile header selects an illustration from the existing principle
+categories. Set `profile.header_theme` on a person in `evidence.yml` and pass
+`--person-id` to the dashboard generator to use that person's setting. The
+`--header-theme` CLI option overrides it.
+
+```yaml
+people:
+  engineer:
+    profile:
+      header_theme: auto
+```
+
+Theme choices are `auto`, `workstation`, `architect`, `observatory`,
+`laboratory`, `control-room`, and `none`. Use `none` for a plain header.

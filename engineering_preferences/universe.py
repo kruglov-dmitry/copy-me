@@ -8,7 +8,7 @@ from pathlib import Path
 import shutil
 import sqlite3
 
-from .dashboard import ASSETS, card_style, evidence_page, evidence_reference, read_pull
+from .dashboard import card_style, copy_profile_assets, evidence_page, evidence_reference, read_pull
 
 
 WEB = Path(__file__).with_name("universe_web")
@@ -71,7 +71,7 @@ def export(db, folder, person):
                 reason = " ".join(part for part in (theme, f"Shared PRs: {citations}." if shared else "") if part)
                 relationships.append({"source": i, "target": j, "reason": reason, "shared_prs": shared})
 
-    shutil.copytree(ASSETS, folder / "assets", dirs_exist_ok=True)
+    copy_profile_assets(folder)
     for (repository, number), pr in pulls.items():
         path = folder / "evidence" / repository / f"pr-{number}.html"
         if not path.exists():

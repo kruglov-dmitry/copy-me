@@ -30,3 +30,16 @@ The contact sheet favors box downsampling for this collection. It preserves
 fine details at 64 pixels while avoiding the sharper aliasing visible in the
 nearest-neighbor samples. Run the lightweight checks with
 `uv run python -m unittest discover -s asset_generation -p 'test_*.py'`.
+
+## Header illustrations
+
+Run `uv run python asset_generation/generate_headers.py` to recreate the
+lossless WebP files and runtime theme metadata from the five original PNGs.
+The source dimensions and pixel colors are preserved. Add
+`--report ./my-report --person "Engineer Name"` to generate a comparison using
+the same header component, name and evidence-derived counts for all five scenes.
+Open `asset_generation/previews/headers/index.html` to compare them.
+
+The dashboard weighs themes from `headers.yaml` using one vote per principle
+in its category. Manifest order breaks ties. The workstation is the fallback
+when there are no recognized categories. This heuristic only selects artwork.
