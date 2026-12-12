@@ -37,6 +37,18 @@ class HeaderTests(unittest.TestCase):
                         original.convert("RGBA"), exported.convert("RGBA")
                     ).getbbox(alpha_only=False))
 
+    def test_custom_avatar_copied_with_stable_asset_name(self):
+        with TemporaryDirectory() as work, sqlite3.connect(":memory:") as database:
+            root = Path(work)
+            (root / "principles.json").write_text(json.dumps([]))
+            avatar = ASSETS / "icons" / "avatar.svg"
+            build(database, None, root, "Engineer", header_theme="none", avatar=avatar)
+            path = root / "assets" / "profile-avatar.svg"
+            self.assertEqual(path.read_bytes(), avatar.read_bytes())
+            self.assertIn('src="assets/profile-avatar.svg"', (root / "index.html").read_text())
+            with self.assertRaisesRegex(ValueError, "does not exist"):
+                build(database, None, root, "Engineer", avatar=root / "missing.png")
+
     def test_export_copies_selected_scene_and_none_clears_it(self):
         with TemporaryDirectory() as work, sqlite3.connect(":memory:") as database:
             root = Path(work)

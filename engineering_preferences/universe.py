@@ -9,7 +9,8 @@ import shutil
 import sqlite3
 
 from .dashboard import (
-    card_style, copy_profile_assets, evidence_page, evidence_reference, principles_from_analysis, read_pull,
+    card_style, copy_profile_assets, evidence_page, evidence_reference, principles_from_analysis,
+    read_pull, read_report_config, report_database,
 )
 
 
@@ -28,11 +29,12 @@ THEMES = {
 }
 
 
-def export(db, folder, person, analysis=None):
-    if analysis is None:
-        principles = json.loads((folder / "principles.json").read_text(encoding="utf-8"))
-    else:
-        principles = principles_from_analysis(analysis)
+def export(db, folder, person, analysis=None, *, principles=None):
+    if principles is None:
+        if analysis is None:
+            principles = json.loads((folder / "principles.json").read_text(encoding="utf-8"))
+        else:
+            principles = principles_from_analysis(analysis)
     output = folder / "universe"
     output.mkdir(exist_ok=True)
     categories = []
@@ -68,6 +70,10 @@ def export(db, folder, person, analysis=None):
                 "repository": label, "pr": number, "comment": comment, "note": note,
                 "body": source.get("body"), "github": source.get("html_url"),
                 "local": f"../evidence/{repository}/pr-{number}.html#{anchor}",
+            }
+        for alias, change in principle.get("anonymous_evidence", []):
+            evidence[alias, change, None] = {
+                "repository": alias, "pr": change, "note": "Original discussion omitted.",
             }
         for ref in principle.get("unavailable_evidence", []):
             evidence[ref["pr"], None, ref.get("comment")] = {
@@ -113,15 +119,29 @@ def export(db, folder, person, analysis=None):
     print(f"Exported {len(categories)} categories and {len(relationships)} relationships to {output}.")
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--database", type=Path, default=Path("evidence.sqlite3"))
+def add_arguments(parser):
+    parser.add_argument("--database", type=Path, help="Override the configured SQLite database")
+    parser.add_argument("--config", type=Path, default=argparse.SUPPRESS)
     parser.add_argument("--folder", type=Path, required=True)
     parser.add_argument("--person", required=True)
     parser.add_argument("--analysis", type=Path, help="Render the synthesized analysis JSON")
-    args = parser.parse_args()
-    with closing(sqlite3.connect(args.database.resolve().as_uri() + "?mode=ro", uri=True)) as db:
-        export(db, args.folder, args.person, json.loads(args.analysis.read_text()) if args.analysis else None)
+
+
+def run(args):
+    analysis = json.loads(args.analysis.read_text(encoding="utf-8")) if args.analysis else None
+    database = report_database(args, read_report_config(args.config))
+    with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        export(db, args.folder, args.person, analysis)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.set_defaults(config=Path("evidence.yml"))
+    add_arguments(parser)
+    try:
+        run(parser.parse_args())
+    except (OSError, ValueError, sqlite3.Error) as error:
+        parser.exit(1, f"error: {error}\n")
 
 
 if __name__ == "__main__":

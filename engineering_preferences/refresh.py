@@ -6,7 +6,7 @@ import re
 from .analysis import EXTRACT, SYNTHESIZE, model_call, validate_items
 from .analysis_progress import AnalysisProgress
 from .evidence import change_discussions
-from .records import all_changes, canonical, opaque, saved_identities
+from .records import all_changes, canonical, opaque, saved_identities, timestamp
 
 
 PORTABLE_EXTRACT = EXTRACT + """
@@ -105,9 +105,18 @@ def extract_model_observations(db, model, context, allowed, progress=None):
 def extract_observations(db, person, model, contexts, indexed, sensitive_by_source, *, complete, progress):
     active = set()
     observations = []
+    discussion_count = 0
+    dates = set()
     for context in contexts:
         context_id, source_id = context["context_id"], context["source_id"]
         active.add(context_id)
+        comments = [comment for comment in context["discussion"] if comment["body"].strip()]
+        if comments:
+            discussion_count += 1
+            for comment in comments:
+                date = timestamp(comment["created_at"])
+                if date:
+                    dates.add(date.date().isoformat())
         lookup = indexed[source_id][0]
         allowed = {(context["pr"], None)} | {
             (context["pr"], comment["url"]) for comment in context["discussion"] if comment["url"]
@@ -146,7 +155,12 @@ def extract_observations(db, person, model, contexts, indexed, sensitive_by_sour
                ON CONFLICT(person,id,provenance) DO NOTHING""",
             observations,
         )
-    return len(active)
+    return len(active), {
+        "discussions": discussion_count,
+        "from": min(dates) if dates else None,
+        "through": max(dates) if dates else None,
+        "limited": not complete,
+    }
 
 
 def sensitive_metadata(record):
@@ -175,7 +189,7 @@ def combine_observations(db, person, config, model, limit, progress):
     sensitive = {record["id"]: sensitive_metadata(record) | identity_values for record in changes}
     progress.set_total(sum(1 for _ in change_discussions(changes, selected, limit)))
     contexts = change_discussions(changes, selected, limit)
-    count = extract_observations(
+    count, analysis_scope = extract_observations(
         db, person, model, contexts, indexed, sensitive, complete=limit is None, progress=progress,
     )
 
@@ -234,17 +248,19 @@ def combine_observations(db, person, config, model, limit, progress):
             "host": ref.get("host") if available else None,
             "repository_id": key,
         } if key not in coverage or available else coverage[key]
-    return {"person": person, "model": model["id"], "discussion_count": count,
+    return {"person": person, "model": model["id"], "discussion_count": count, "analysis_scope": analysis_scope,
             "observations": observations, "principles": result, "coverage": list(coverage.values())}
 
 
-def refresh_reports(db, person, config, model, output, skills=False):
+def refresh_reports(db, person, config, model, output, skills=False, *, avatar=None,
+                    photo=None, avatar_generator=None):
     """Build all report formats before publishing the replacement files."""
     from pathlib import Path
     from tempfile import TemporaryDirectory
 
     from .analysis import render_profile, write_skills
     from .dashboard import build
+    from .portrait import prepared_avatar
     from .universe import export
 
     profile = combined_profile(db, person, config, model)
@@ -268,8 +284,9 @@ def refresh_reports(db, person, config, model, output, skills=False):
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output.parent) as temp:
         staging = Path(temp)
-        build(db, None, staging, display_name, profile,
-              config.get("profile", {}).get("header_theme", "auto"), universe=True)
+        with prepared_avatar(photo, avatar, avatar_generator) as artwork:
+            build(db, None, staging, display_name, profile,
+                  config.get("profile", {}).get("header_theme", "auto"), universe=True, avatar=artwork)
         export(db, staging, display_name, profile)
         (staging / "analysis.json").write_text(json.dumps(profile, indent=2, ensure_ascii=False) + "\n",
                                               encoding="utf-8")

@@ -1,3 +1,19 @@
+# WARNING: not ai generated! :P
+
+## what it is about
+
+Fetch history of your conversation in PRs over years.
+Extract from it YOUR engineering principles.
+Convert it to SKILLS.
+Feed your agents.
+
+
+## Getting started
+
+## How it works
+
+
+
 # Engineering preferences extraction
 
 Copy-me collects GitHub pull requests and GitLab merge requests, extracts
@@ -164,10 +180,10 @@ PR and MR discussions require the corresponding provider collector.
 
 ## Local HTML dashboard
 
-Render an HTML dashboard directly from the analysis output and the same SQLite database:
+Render the HTML dashboard and Engineering Universe from saved analysis and the same SQLite database:
 
 ```sh
-python -m engineering_preferences.dashboard --analysis analysis.json --folder ./my-report
+copy-me dashboard --analysis analysis.json --folder ./my-report
 ```
 
 For a hand-curated dashboard, create a local folder with a `principles.json`
@@ -178,7 +194,7 @@ and a short explanation of what the evidence supports. Add observations from
 other repositories to the same principle when they support or qualify it.
 
 ```sh
-python -m engineering_preferences.dashboard --folder ./my-report \
+copy-me dashboard --folder ./my-report \
   --person "Engineer Name"
 ```
 
@@ -191,7 +207,7 @@ contain private repository evidence.
 Generate an interactive map from the full set of curated or synthesized principles:
 
 ```sh
-python -m engineering_preferences.universe --folder ./my-report --person "Engineer Name"
+copy-me universe --folder ./my-report --person "Engineer Name"
 ```
 
 Open `my-report/universe/index.html`. Export or move the entire report folder
@@ -220,3 +236,61 @@ Add `repositories: [owner/repository]` to the same config and the person's
 `gh`, run `copy-me collect --provider github`, then refresh the same profile.
 Existing GitHub evidence is indexed into the provider-aware store when the CLI
 opens an older database.
+
+Use a local avatar image when generating a profile:
+
+```sh
+copy-me refresh engineer --avatar ./portrait.png
+copy-me dashboard --folder ./my-report --person "Engineer Name" --avatar ./portrait.png
+```
+
+For repeatable exports, set `profile.avatar: ./portrait.png` under the person
+in `evidence.yml`. Configuration paths are relative to that YAML file.
+The dashboard command uses `--person-id` to select the configured person.
+The CLI flag takes precedence. The report copies the image into its local
+assets and uses the built-in pixel portrait when no custom image is set.
+
+To create a cartoon pixel-art avatar from a photo, supply `--photo` to either
+dashboard generation command. An interactive run also offers an optional
+photo path when neither an avatar nor a photo is configured. Press Enter to
+skip, or pass `--no-photo-prompt` for unattended terminal use.
+
+```sh
+copy-me refresh engineer --photo ./portrait.jpg
+```
+
+For repeatable inputs, set `profile.photo: ./portrait.jpg` under the person
+in `evidence.yml`. Configure an image generator separately from the analysis
+model. To opt in to sending only the reference photo and art prompt to OpenAI:
+
+```yaml
+avatar_generator:
+  provider: openai
+  model: gpt-image-2.6-flare
+```
+
+Set `OPENAI_API_KEY` in the environment. Alternatively, set
+`avatar_generator.command` to your own executable and arguments. Copy-me
+appends the absolute photo path and temporary output PNG path, and provides
+the artwork prompt on stdin. The command should generate the PNG at that path.
+The export copies the generated illustration into the report assets.
+If generation fails or is skipped, the report uses its built-in portrait.
+Use `--avatar` to reuse a finished illustration across report runs.
+
+### Export an anonymized HTML dashboard
+
+Use a fresh output directory to avoid mixing anonymized files with previously
+exported evidence:
+
+```sh
+copy-me dashboard \
+  --folder ./my-report --person "Engineer Name" \
+  --anonymize-repos --output ./anonymous-report --no-photo-prompt
+```
+
+Add `--analysis ./my-report/analysis.json` for a synthesized profile.
+This generates the profile and Engineering Universe with labels such as
+`Repository 01` and `Change 01`. It omits original provider links, raw PR/MR
+pages, and citation notes. The local database and source report are untouched.
+Known repository identifiers and URLs are redacted from principle text,
+but review the summaries for identifying context before sharing.

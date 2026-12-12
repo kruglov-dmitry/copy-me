@@ -17,7 +17,7 @@ def github(endpoint):
     if endpoint.endswith("/pulls/1"):
         return pr
     if "/pulls/1/comments" in endpoint:
-        return [[{"id": 7, "user": user, "body": "Validate boundary behavior.",
+        return [[{"id": 7, "user": user, "body": "Validate boundary behavior.", "created_at": "2025-12-01T10:00:00Z",
                   "html_url": pr["html_url"] + "#discussion_r7", "path": "entry.py"}]]
     return [[]]
 
@@ -37,7 +37,7 @@ def gitlab(endpoint):
     if "/discussions?" in endpoint:
         body = "Revised behavior and regression checks." if edited else "Check authentication error handling."
         return [{"id": "thread", "notes": [
-            {"id": 7, "author": user, "body": body, "position": {"new_path": "private.py"}},
+            {"id": 7, "author": user, "body": body, "created_at": "2026-01-02T10:00:00Z", "position": {"new_path": "private.py"}},
             {"id": 8, "author": {"username": "other-person"}, "body": "Thanks for clarifying."},
         ]}]
     if endpoint.endswith("/approvals"):

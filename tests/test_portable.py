@@ -129,7 +129,22 @@ class PortableWorkflow(unittest.TestCase):
             self.assertEqual(len(first_profile["observations"]), 2)
             self.assertEqual({r["provider"] for r in first_profile["coverage"]}, {"github", "gitlab"})
             self.assertEqual(len(json.loads((directory / "out/universe/data.json").read_text())["categories"]), 8)
-            self.assertIn("git.corp.test/acme/private", (directory / "out/index.html").read_text())
+            dashboard = (directory / "out/index.html").read_text()
+            self.assertIn("git.corp.test/acme/private", dashboard)
+            self.assertIn("2 analyzed discussions · 1 Dec 2025 – 2 Jan 2026", dashboard)
+            execute("github", "dashboard", "--folder", "full-dashboard", "--analysis",
+                    "out/analysis.json", "--no-photo-prompt")
+            self.assertIn("universe/index.html", (directory / "full-dashboard/index.html").read_text())
+            self.assertTrue((directory / "full-dashboard/universe/index.html").is_file())
+            execute("github", "dashboard", "--folder", "out", "--analysis", "out/analysis.json",
+                    "--anonymize-repos", "--output", "shareable", "--no-photo-prompt")
+            shareable = directory / "shareable"
+            self.assertIn("Repository 01", (shareable / "index.html").read_text())
+            self.assertFalse((shareable / "evidence").exists())
+            self.assertNotIn("git.corp.test", (shareable / "universe/data.json").read_text())
+            execute("github", "universe", "--folder", "out", "--analysis", "out/analysis.json",
+                    "--person", "Fixture Engineer")
+            self.assertIsNone(profile("empty")["analysis_scope"]["from"])
             self.assertEqual(calls("github"), ["extraction", "extraction", "synthesis"])
             execute("github", "refresh", "engineer", "--output", "out", "--skills")
             self.assertEqual(calls("github"), ["extraction", "extraction", "synthesis"])

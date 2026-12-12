@@ -6,11 +6,13 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sqlite3
 import sys
 from time import monotonic
 
 import yaml
 
+from . import dashboard, universe
 from .analysis import analyze, render_profile, write_skills
 from .evidence import collect, connect
 from .github import GitHub
@@ -166,8 +168,20 @@ def main(argv=None):
     refreshing.add_argument("person")
     refreshing.add_argument("--output", type=Path)
     refreshing.add_argument("--skills", action="store_true")
+    portrait = refreshing.add_mutually_exclusive_group()
+    portrait.add_argument("--avatar", type=Path, help="Use a finished avatar image as-is")
+    portrait.add_argument("--photo", type=Path, help="Redraw a local photo as a pixel-art avatar")
+    refreshing.add_argument("--no-photo-prompt", action="store_true")
+    dashboard.add_arguments(commands.add_parser("dashboard", help="Render or anonymize an HTML profile"))
+    universe.add_arguments(commands.add_parser("universe", help="Render the interactive principle map"))
     args = parser.parse_args(argv)
     try:
+        if args.command == "dashboard":
+            dashboard.run(args)
+            return 0
+        if args.command == "universe":
+            universe.run(args)
+            return 0
         if args.command == "generate":
             result = json.loads(args.analysis.read_text(encoding="utf-8"))
             write_text(args.output, render_profile(result))
@@ -198,14 +212,25 @@ def main(argv=None):
                 print(json.dumps(import_bundle(database, args.bundle, args.person), indent=2))
                 return 0
             if args.command == "refresh":
+                from .portrait import optional_photo
                 from .refresh import refresh_reports
 
                 if args.output is None:
                     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", args.person):
                         raise ValueError("Use --output for a person key that is not a safe folder name.")
                     args.output = Path("profiles") / args.person
-                refresh_reports(database, args.person, person_config(config, args.person),
-                                model_config(config), args.output, args.skills)
+                person = person_config(config, args.person)
+                avatar, photo = args.avatar, args.photo
+                options = person.get("profile", {})
+                if avatar is None and photo is None:
+                    if options.get("photo"):
+                        photo = args.config.parent / Path(options["photo"]).expanduser()
+                    elif options.get("avatar"):
+                        avatar = args.config.parent / Path(options["avatar"]).expanduser()
+                photo = optional_photo(photo, avatar, not args.no_photo_prompt)
+                refresh_reports(database, args.person, person, model_config(config),
+                                args.output, args.skills, avatar=avatar, photo=photo,
+                                avatar_generator=config.get("avatar_generator"))
                 return 0
             if args.command == "collect":
                 github = GitHub()
@@ -269,7 +294,7 @@ def main(argv=None):
         parser.exit(1, f"error: {error.cmd[0]} exited with status {error.returncode}\n")
     except subprocess.TimeoutExpired:
         parser.exit(1, "error: model command timed out\n")
-    except (ValueError, KeyError, TypeError, OSError, EOFError, yaml.YAMLError) as error:
+    except (ValueError, KeyError, TypeError, OSError, EOFError, sqlite3.Error, yaml.YAMLError) as error:
         parser.exit(1, f"error: {error}\n")
 
 
