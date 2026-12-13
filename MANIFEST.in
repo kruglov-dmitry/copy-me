@@ -3,4 +3,6 @@ prune tests
 prune scripts
 prune docs
 prune asset_generation
+prune website
+prune examples/website_demo
 global-exclude __pycache__ *.py[cod] .DS_Store

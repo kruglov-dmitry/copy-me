@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="application-name" content="copy-me">
+  <meta name="description" content="Turn pull requests, code reviews and engineering decisions into evidence-backed profiles and reusable AI agent skills.">
+  <title>copy-me · Engineering experience, distilled</title>
+  <link rel="icon" href="demo/assets/icons/avatar.svg">
+  <link rel="stylesheet" href="styles.css">
+  <script src="site.js" defer></script>
+</head>
+<body class="site">
+  <header class="site-masthead">
+    <nav class="wrap menu" aria-label="Main navigation">
+      <a class="wordmark" href="index.html"><span aria-hidden="true">▣</span> copy-me</a>
+      <div>
+        <a href="demo/">Demo</a>
+        <a href="#quick-start">Quick start</a>
+        <a href="https://github.com/kruglov-dmitry/copy-me">GitHub</a>
+        <a href="https://pypi.org/project/copy-me-ai/">PyPI</a>
+      </div>
+    </nav>
+  </header>
+
+  <main class="wrap">
+    <section class="hero" aria-labelledby="headline">
+      <div class="hero-copy">
+        <h1 id="headline">Engineering experience, distilled.</h1>
+        <p class="lead">Turn pull requests, code reviews and engineering decisions into evidence-backed profiles and reusable AI agent skills.</p>
+        <p>See how a particular engineer weighs trade-offs, what they ask for in review, and when they make exceptions.</p>
+        <div class="actions">
+          <a class="button primary" href="demo/">Explore an example profile</a>
+          <a class="button" href="#quick-start">Get started</a>
+        </div>
+        <div class="command">
+          <code id="hero-command">uvx copy-me-ai --help</code>
+          <button type="button" data-copy="hero-command" aria-label="Copy the quick help command" hidden>Copy</button>
+        </div>
+      </div>
+      <figure class="hero-art">
+        <img src="demo/assets/profile-header.webp" alt="" width="2172" height="724" fetchpriority="high">
+      </figure>
+    </section>
+
+    <section class="preview section" aria-labelledby="preview-title">
+      <div class="preview-intro">
+        <h2 id="preview-title">Explore the skillbook</h2>
+        <p>See how Mara Reed, a fictional engineer, reviews changes to a parcel dispatch system. Open a principle to follow it back to the discussion.</p>
+        <p class="muted">Synthetic demo. The evidence, observations and principles were written for this example and rendered by copy-me.</p>
+        <a class="button" href="demo/">Open the full profile <span aria-hidden="true">↗</span></a>
+      </div>
+      <iframe src="demo/" title="Interactive preview of Mara Reed’s synthetic engineering profile" loading="lazy"
+              width="760" height="460"></iframe>
+    </section>
+
+    <section class="section" aria-labelledby="workflow-title">
+      <h2 id="workflow-title">How it works</h2>
+      <ol class="workflow">
+        <li><img src="demo/assets/icons/scope.png" alt="" width="48" height="48"><h3>Collect evidence</h3><p>Bring together pull requests, merge requests and local Git changes.</p></li>
+        <li><img src="demo/assets/icons/evidence.png" alt="" width="48" height="48"><h3>Extract observations</h3><p>Read code changes, review comments and technical discussions.</p></li>
+        <li><img src="demo/assets/icons/architecture.png" alt="" width="48" height="48"><h3>Synthesize preferences</h3><p>Trace recurring decisions back to the evidence and record when they apply.</p></li>
+        <li><img src="demo/assets/icons/delivery.png" alt="" width="48" height="48"><h3>Build the profile</h3><p>Generate a browsable report and turn repeatable practices into agent skills.</p></li>
+      </ol>
+    </section>
+
+    <section class="section" aria-labelledby="capabilities-title">
+      <h2 id="capabilities-title">What you can explore</h2>
+      <div class="capabilities">
+        <article><img src="demo/assets/icons/default.png" alt="" width="40" height="40"><div><h3><a href="demo/">Engineering Skillbook</a></h3><p>Read the principles, rationale and exceptions behind an engineer’s choices.</p></div></article>
+        <article><img src="demo/assets/icons/architecture.png" alt="" width="40" height="40"><div><h3><a href="demo/universe/">Engineering Universe</a></h3><p>Explore how preferences connect through shared evidence and themes.</p></div></article>
+        <article><img src="demo/assets/icons/testing.png" alt="" width="40" height="40"><div><h3><a href="demo/principles/principle-3.html#entry-evidence">Evidence-backed analysis</a></h3><p>Follow a conclusion to the review comments and code decisions that support it.</p></div></article>
+        <article><img src="demo/assets/icons/reuse.png" alt="" width="40" height="40"><div><h3><a href="demo/skills/engineering-procedure-1/SKILL.md">Reusable agent skills</a></h3><p>Export repeatable practices as skill files for AI-assisted engineering.</p></div></article>
+      </div>
+    </section>
+
+    <section class="section quick-start" id="quick-start" aria-labelledby="start-title">
+      <div>
+        <h2 id="start-title">Quick start</h2>
+        <p>The PyPI package is <code>copy-me-ai</code>. Use <code>copy-me-ai</code> as the command. <code>copy-me</code> also works.</p>
+        <ul class="install-list">
+          <li><span>Try it once</span><div class="command"><code id="try-command">uvx copy-me-ai --help</code><button type="button" data-copy="try-command" aria-label="Copy the one-time command" hidden>Copy</button></div></li>
+          <li><span>Install with uv</span><div class="command"><code id="install-command">uv tool install copy-me-ai</code><button type="button" data-copy="install-command" aria-label="Copy the uv install command" hidden>Copy</button></div></li>
+          <li><span>Install in a Python environment</span><div class="command"><code id="pip-command">pip install copy-me-ai</code><button type="button" data-copy="pip-command" aria-label="Copy the pip install command" hidden>Copy</button></div></li>
+        </ul>
+      </div>
+      <div class="first-profile">
+        <h3>Generate your first profile</h3>
+        <ol>
+          <li>Sign in with <code>gh auth login</code> for <a href="https://cli.github.com/manual/gh_auth_login">GitHub</a> or <code>glab auth login --hostname gitlab.com</code> for <a href="https://docs.gitlab.com/cli/auth/login/">GitLab</a>. Use your own GitLab host if needed. Local repositories use Git.</li>
+          <li>Run <code>copy-me-ai setup</code> and choose your repositories and engineer identity. This example uses the profile name <code>engineer</code>.</li>
+          <li>Run <code>copy-me-ai collect</code>. Collection needs no model.</li>
+          <li>Add an authorized model to <code>evidence.yml</code> before analyzing. One option is the Codex CLI after <code>codex login</code>:</li>
+        </ol>
+        <pre><code>model:
+  id: codex/default
+  command: [python, -m, engineering_preferences.codex_adapter]
+  authorized_for_repository_data: true</code></pre>
+        <p>Enable model access only for repositories whose evidence you are allowed to share with that provider.</p>
+        <pre><code>copy-me-ai analyze engineer --output analysis.json
+copy-me-ai dashboard --analysis analysis.json --folder report --no-photo-prompt</code></pre>
+        <p>Open <code>report/index.html</code> in your browser.</p>
+        <p class="resources">
+          <a href="https://github.com/kruglov-dmitry/copy-me#getting-started">Configuration and model setup</a>
+          <a href="https://github.com/kruglov-dmitry/copy-me/blob/main/evidence.example.yml">Example config and local Git</a>
+          <a href="https://github.com/kruglov-dmitry/copy-me#what-it-is-about">Evidence privacy</a>
+          <a href="https://github.com/kruglov-dmitry/copy-me/blob/main/architecture.md#stage-31-review-and-evaluation">Evidence transfer</a>
+          <a href="https://github.com/kruglov-dmitry/copy-me/blob/main/architecture.md#local-semantic-index">Local semantic tools</a>
+        </p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="wrap footer">
+    <span class="wordmark"><span aria-hidden="true">▣</span> copy-me</span>
+    <a href="https://github.com/kruglov-dmitry/copy-me">GitHub</a>
+    <a href="https://pypi.org/project/copy-me-ai/">PyPI</a>
+    <a href="https://github.com/kruglov-dmitry/copy-me/blob/main/LICENSE">MIT license</a>
+    <a href="https://github.com/kruglov-dmitry/copy-me/issues">Issues</a>
+    <a href="https://github.com/kruglov-dmitry/copy-me/releases/latest">Latest release</a>
+  </footer>
+</body>
+</html>

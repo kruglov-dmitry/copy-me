@@ -1,5 +1,6 @@
 .venv/
 /dist/
+/build/copy-me/
 /.copy-me-models/
 __pycache__/
 *.egg-info/

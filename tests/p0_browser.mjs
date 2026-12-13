@@ -8,7 +8,8 @@ import {fileURLToPath} from "node:url";
 import {setTimeout as delay} from "node:timers/promises";
 
 const work = await mkdtemp(join(tmpdir(), "copy-me-p0-chrome-"));
-const fixture = spawn(process.env.PYTHON || ".venv/bin/python", [fileURLToPath(new URL("./p0_browser_fixture.py", import.meta.url))],
+const website = process.env.P0_WEBSITE_URL;
+const fixture = website ? null : spawn(process.env.PYTHON || ".venv/bin/python", [fileURLToPath(new URL("./p0_browser_fixture.py", import.meta.url))],
   {env: {...process.env, PYTHONPATH: process.cwd(), ...(process.env.P0_LANDING ? {P0_LANDING_FIXTURE:"1"} : {})},
    stdio: ["ignore", "pipe", "inherit"]});
 const chrome = spawn(process.env.CHROME_BIN || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -17,8 +18,7 @@ const chrome = spawn(process.env.CHROME_BIN || "/Applications/Google Chrome.app/
   {stdio: ["ignore", "ignore", "pipe"]});
 let socket;
 try {
-  const [chunk] = await once(fixture.stdout, "data", {signal: AbortSignal.timeout(10000)});
-  const url = chunk.toString().trim();
+  const url = website || (await once(fixture.stdout, "data", {signal: AbortSignal.timeout(10000)}))[0].toString().trim();
   let chromeLog = "";
   let port;
   for await (const chunk of chrome.stderr) {
@@ -32,6 +32,7 @@ try {
   await once(socket, "open");
   let next = 0;
   const calls = new Map();
+  const browserErrors = [];
   socket.addEventListener("message", ({data}) => {
     const message = JSON.parse(data);
     if (message.id) {
@@ -44,7 +45,15 @@ try {
       void cdp("Fetch.failRequest", {requestId: message.params.requestId, errorReason: "InternetDisconnected"});
     }
     if (message.method === "Runtime.exceptionThrown") {
-      console.error(message.params.exceptionDetails.exception?.description || message.params.exceptionDetails.text);
+      const error = message.params.exceptionDetails.exception?.description || message.params.exceptionDetails.text;
+      console.error(error);
+      browserErrors.push(error);
+    }
+    if (website && message.method === "Network.responseReceived" && message.params.response.status >= 400) {
+      browserErrors.push(`${message.params.response.status} ${message.params.response.url}`);
+    }
+    if (website && message.method === "Log.entryAdded" && message.params.entry.level === "error") {
+      browserErrors.push(message.params.entry.text);
     }
   });
   const cdp = (method, params = {}) => new Promise((resolve, reject) => {
@@ -65,7 +74,68 @@ try {
     assert.fail("Timed out: " + expression);
   };
   await cdp("Runtime.enable");
-  if (process.env.P0_LANDING) {
+  if (website) {
+    await cdp("Page.bringToFront");
+    await cdp("Network.enable");
+    await cdp("Log.enable");
+    await cdp("Browser.grantPermissions", {
+      origin: new URL(url).origin, permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"],
+    });
+    const screenshots = process.env.P0_WEBSITE_SCREENSHOTS;
+    const capture = async (name) => {
+      if (!screenshots) return;
+      await js(`new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))`);
+      const image = await cdp("Page.captureScreenshot");
+      await writeFile(join(screenshots, name + ".png"), Buffer.from(image.data, "base64"));
+    };
+    const navigate = async (link) => {
+      await js(`document.querySelector(${JSON.stringify(link)}).click()`);
+      await wait("document.readyState === 'complete'");
+    };
+    for (const [width, height, size] of [[1440,900,"desktop"],[768,900,"tablet"],[390,844,"mobile"]]) {
+      await cdp("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor:1, mobile:false});
+      await cdp("Page.navigate", {url});
+      await wait(`innerWidth === ${width} && document.querySelector(".hero-art img")?.naturalWidth
+        && document.fonts.status === "loaded"`);
+      await js("document.querySelector('.hero-art img').decode().then(() => true)");
+      assert(await js("document.documentElement.scrollWidth <= innerWidth"), "Landing overflow at " + width);
+      assert(await js("document.querySelector('.hero .primary').getBoundingClientRect().bottom < innerHeight"));
+      await capture("landing-" + size);
+      await navigate(".hero .primary");
+      await wait(`location.pathname.endsWith('/demo/') && document.querySelectorAll('.skill-card').length === 7
+        && document.querySelector('.profile-header-art')?.naturalWidth && document.fonts.status === "loaded"`);
+      await js("document.querySelector('.profile-header-art').decode().then(() => true)");
+      assert(await js("document.documentElement.scrollWidth <= innerWidth"), "Demo overflow at " + width);
+      await capture("profile-" + size);
+    }
+    await navigate(".skill-card");
+    await wait("location.pathname.endsWith('principle-1.html')");
+    await navigate("#entry-evidence + .evidence-block a");
+    await wait("location.pathname.includes('/evidence/records/') && location.hash.startsWith('#comment-')");
+    await navigate(".breadcrumb a");
+    await wait("location.pathname.endsWith('/demo/index.html')");
+    await navigate("a[href='universe/index.html']");
+    await wait("document.querySelectorAll('#nodes [role=button]').length === 7");
+    assert(await js("document.documentElement.scrollWidth <= innerWidth"), "Universe overflow");
+    await js("document.querySelector('#nodes [role=button]').dispatchEvent(new MouseEvent('click',{bubbles:true}))");
+    await wait("document.querySelector('#detail a[href*=\"evidence/records\"]')");
+    await capture("universe-mobile");
+    await cdp("Emulation.setDeviceMetricsOverride", {width:1440,height:900,deviceScaleFactor:1,mobile:false});
+    await wait("innerWidth === 1440");
+    await capture("universe-desktop");
+    await navigate(".demo-banner > a");
+    await wait("document.querySelector('.hero') && !document.querySelector('[data-copy=hero-command]').hidden");
+    const copyPoint = await js(`(() => {
+      const {x, y, width, height} = document.querySelector("[data-copy=hero-command]").getBoundingClientRect();
+      return {x: x + width / 2, y: y + height / 2};
+    })()`);
+    await cdp("Input.dispatchMouseEvent", {type:"mousePressed", ...copyPoint, button:"left", clickCount:1});
+    await cdp("Input.dispatchMouseEvent", {type:"mouseReleased", ...copyPoint, button:"left", clickCount:1});
+    await wait("document.querySelector('[data-copy=hero-command]').textContent === 'Copied'");
+    assert.equal(await js("navigator.clipboard.readText()"), "uvx copy-me-ai --help");
+    assert.deepEqual(browserErrors, []);
+    console.log("Chrome passed website layouts at 1440, 768 and 390px, demo navigation, citations, Universe selection, clipboard, and asset loading.");
+  } else if (process.env.P0_LANDING) {
     const root = new URL("/",url).href;
     await cdp("Page.navigate", {url:root});
     await wait("document.querySelector('.landing-primary') && document.fonts.status === 'loaded'");
@@ -301,7 +371,7 @@ try {
   }
 } finally {
   socket?.close();
-  fixture.kill("SIGTERM");
+  fixture?.kill("SIGTERM");
   chrome.kill("SIGTERM");
   await Promise.race([once(chrome,"exit"),delay(1500)]);
   await rm(work,{recursive:true,force:true});

@@ -1,0 +1,147 @@
+{
+  "person": "Mara Reed",
+  "repositories": {
+    "sample/parcel-router": "Parcel routing and delivery jobs",
+    "sample/dispatch-console": "Dispatch and carrier operations"
+  },
+  "changes": [
+    {
+      "repository": "sample/parcel-router",
+      "number": 12,
+      "date": "2025-02-05",
+      "title": "Handle retries for a single carrier",
+      "description": "The carrier occasionally rejects a request during a rate-limit window. The patch adds a retry policy and a common interface intended for future adapters.",
+      "review": "We only have one retry policy today. Could we keep it beside this adapter and extract it when another carrier needs the same rules?",
+      "reply": "Kept the policy in this adapter. The next carrier will give us a real comparison."
+    },
+    {
+      "repository": "sample/parcel-router",
+      "number": 18,
+      "date": "2025-03-19",
+      "title": "Separate carrier responses from routing decisions",
+      "description": "Carrier responses currently reach the route selector as provider-specific objects. A failed parse can leave a parcel with no assigned route.",
+      "review": "Normalize the carrier response at the edge. Keep provider quirks in the adapter so the route selector receives a known set of outcomes.",
+      "reply": "The adapter now owns normalization. The route selector handles available, delayed, and unavailable routes."
+    },
+    {
+      "repository": "sample/parcel-router",
+      "number": 23,
+      "date": "2025-04-04",
+      "title": "Prevent duplicate dispatch after a timeout",
+      "description": "The carrier may accept a dispatch before the caller sees a timeout. Blindly retrying can book the same parcel twice.",
+      "review": "Treat the timeout as an unknown outcome. Reuse the dispatch key and check the recorded result before another attempt. Add a test where the first request lands and the response is lost.",
+      "reply": "Added the late-response regression case and kept the original key on every retry."
+    },
+    {
+      "repository": "sample/dispatch-console",
+      "number": 7,
+      "date": "2025-05-15",
+      "title": "Make carrier eligibility rules readable",
+      "description": "The console decides which carriers can take a parcel from its size, destination, and service tier.",
+      "review": "Group the checks by the decision they explain. Keep each reason visible where it is used. A common helper is worth it once two callers share the exact same rule.",
+      "reply": "The eligibility checks now read in decision order and report a reason for each rejected carrier."
+    },
+    {
+      "repository": "sample/dispatch-console",
+      "number": 11,
+      "date": "2025-06-11",
+      "title": "Roll out the revised dispatch screen",
+      "description": "The revised screen changes dispatch ordering. The old screen can stay available while operators try the new one.",
+      "review": "Start with one dispatch queue. Record when we would roll back, and give the flag an expiry. If we keep both paths open for weeks we will be testing two systems.",
+      "reply": "Started with one queue, agreed on a rollback threshold, and scheduled removal of the old path."
+    },
+    {
+      "repository": "sample/dispatch-console",
+      "number": 16,
+      "date": "2025-07-08",
+      "title": "Choose a queue refresh interval",
+      "description": "The change proposes refreshing the dispatch queue every second so operators see edits sooner.",
+      "review": "Right now we are guessing which delay matters. Measure the age of the rows operators act on, then try the shorter interval for one queue. Include the extra request volume in the decision.",
+      "reply": "Added a small sampling run before changing the default."
+    }
+  ],
+  "principles": [
+    {
+      "category": "reuse",
+      "title": "Let a second use shape the abstraction",
+      "description": "Keep a rule close to its first caller until another case shows what they genuinely share.",
+      "rationale": "An interface built around an imagined second use can hide details needed to handle the first one correctly.",
+      "applicability": "New adapters and helpers whose second use is still hypothetical.",
+      "exceptions": "An existing protocol or security boundary can justify an interface up front.",
+      "guidance": "Identify the shared behavior before extracting a helper. Keep provider-specific constraints visible.",
+      "references": [12, 7],
+      "observation": "Mara asked to keep retry logic in the sole carrier adapter and deferred a common eligibility helper until the rules actually matched."
+    },
+    {
+      "category": "architecture",
+      "title": "Normalize provider quirks at the boundary",
+      "description": "Translate external responses into a small set of outcomes before they reach routing decisions.",
+      "rationale": "A stable boundary lets domain code describe a routing decision in its own terms and gives failures a place to land.",
+      "applicability": "Integrations with different status codes or response shapes.",
+      "exceptions": "A direct representation can be appropriate for a short diagnostic tool.",
+      "guidance": "Name the outcomes the caller needs and test the adapter mapping for each provider.",
+      "references": [18],
+      "observation": "Mara moved parsing and provider-specific status handling out of the route selector."
+    },
+    {
+      "category": "testing",
+      "title": "Test the outcome that made the bug possible",
+      "description": "Reproduce the sequence that causes duplicate dispatch: a successful external write followed by a lost response.",
+      "rationale": "An ordinary retry test can pass while booking a parcel twice in production.",
+      "applicability": "Retries and failure paths around external writes.",
+      "exceptions": "A focused unit test is enough when the failure is entirely local.",
+      "guidance": "Capture the state before and after the ambiguous response and assert the resulting dispatch count.",
+      "references": [23],
+      "observation": "Mara asked for a regression test where the carrier accepts the dispatch and its response is lost.",
+      "procedure": [
+        "Identify the external write and the failure that can hide its outcome.",
+        "Simulate the provider accepting the write before the caller times out.",
+        "Retry using the same operation key and assert that the provider sees one logical dispatch."
+      ]
+    },
+    {
+      "category": "correctness",
+      "title": "Treat a write timeout as an unknown outcome",
+      "description": "Keep the original dispatch key and reconcile the outcome before creating another booking.",
+      "rationale": "A failed response and a failed operation have different consequences for the parcel.",
+      "applicability": "Booking, billing, and other writes where duplicate effects matter.",
+      "exceptions": "A confirmed rejection can be handled directly using the provider's error contract.",
+      "guidance": "Follow each uncertain write to a concrete recovery state and document who owns reconciliation.",
+      "references": [23],
+      "observation": "Mara required preserving the dispatch key across a timeout and checking the recorded result."
+    },
+    {
+      "category": "readability",
+      "title": "Keep the reason for a decision beside the rule",
+      "description": "Group carrier checks by the decision they explain and make rejected outcomes legible.",
+      "rationale": "A maintainer can change a rule more safely when the user-facing reason and constraint are visible together.",
+      "applicability": "Business eligibility rules that operators investigate or override.",
+      "exceptions": "Mechanical validation can be shared when callers rely on an identical contract.",
+      "guidance": "Organize checks in decision order and record what each failure means.",
+      "references": [7],
+      "observation": "Mara asked to order checks around the decision and expose reasons for rejected carriers."
+    },
+    {
+      "category": "delivery",
+      "title": "Give rollout switches an expiry",
+      "description": "Start with one queue, name a rollback threshold, and arrange removal of the old route.",
+      "rationale": "A reversible rollout lowers risk at deployment while an expiry limits the cost of operating two implementations.",
+      "applicability": "User-facing changes that can be enabled for an isolated group.",
+      "exceptions": "A security fix may need a faster rollout and a different recovery path.",
+      "guidance": "Name the pilot scope, rollback signal, and switch removal date in the change.",
+      "references": [11, 16],
+      "observation": "Mara paired a scoped rollout with a rollback threshold and flag expiry."
+    },
+    {
+      "category": "evidence",
+      "title": "Measure the delay that changes an operator's decision",
+      "description": "Sample how old acted-on rows are and measure request cost before raising the refresh rate.",
+      "rationale": "A more frequent render can look faster while the delays operators experience stay the same.",
+      "applicability": "Performance changes that trade system load for uncertain user benefit.",
+      "exceptions": "An established incident can justify a reversible mitigation while measurement catches up.",
+      "guidance": "Measure the relevant outcome and its operating cost on a small slice before changing defaults.",
+      "references": [16],
+      "observation": "Mara asked to measure the age of the rows operators acted on and compare the extra requests."
+    }
+  ]
+}
