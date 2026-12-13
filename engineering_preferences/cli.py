@@ -5,9 +5,11 @@ from contextlib import closing, contextmanager
 import json
 from pathlib import Path
 import re
+from shutil import which
 import subprocess
 import sqlite3
 import sys
+from tempfile import NamedTemporaryFile
 from time import monotonic
 
 import yaml
@@ -22,6 +24,11 @@ from .records import saved_identities
 from .local_git import collect_local, local_contexts
 
 
+GITHUB_REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+GITLAB_PROJECT = re.compile(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+")
+LOGIN = re.compile(r"[^\s/]+")
+
+
 def positive(value):
     number = int(value)
     if number < 1:
@@ -29,13 +36,18 @@ def positive(value):
     return number
 
 
-def load_config(path):
+def read_config(path):
     config = yaml.safe_load(path.read_text(encoding="utf-8"))
     if not isinstance(config, dict):
         raise ValueError("The configuration must be a YAML mapping.")
+    return config
+
+
+def load_config(path):
+    config = read_config(path)
     repositories = config.get("repositories", [])
     if not isinstance(repositories, list) or any(
-        not isinstance(repo, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo)
+        not isinstance(repo, str) or not GITHUB_REPOSITORY.fullmatch(repo)
         for repo in repositories
     ):
         raise ValueError("Set repositories to a list of GitHub owner/repository names.")
@@ -49,7 +61,7 @@ def load_config(path):
     gitlab = config.get("gitlab_repositories", {})
     if not isinstance(gitlab, dict) or any(
         not valid_host(host) or not isinstance(projects, list) or any(
-            not isinstance(project, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+", project)
+            not isinstance(project, str) or not GITLAB_PROJECT.fullmatch(project)
             for project in projects
         ) for host, projects in gitlab.items()
     ):
@@ -106,6 +118,96 @@ def write_text(path, text):
     path.write_text(text, encoding="utf-8")
 
 
+def prompt_list(label, valid, expected, *, normalize=str):
+    while True:
+        values = [normalize(item.strip()) for item in input(f"{label} (comma-separated): ").split(",")
+                  if item.strip()]
+        if values and all(valid(value) for value in values):
+            return list(dict.fromkeys(values))
+        print(f"Enter {expected}.", file=sys.stderr)
+
+
+def merge_list(mapping, key, values, *, normalize=str):
+    combined = mapping.get(key, []) + values
+    unique = {}
+    for value in combined:
+        unique.setdefault(normalize(value), value)
+    mapping[key] = list(unique.values())
+
+
+def merge_host_list(mapping, host, values, *, normalize=str):
+    # The config loader treats hostnames as case-insensitive.
+    combined = []
+    for key in list(mapping):
+        if key.lower() == host:
+            combined.extend(mapping.pop(key))
+    mapping[host] = combined
+    merge_list(mapping, host, values, normalize=normalize)
+
+
+def show_auth_guidance(executable, host, install_url):
+    if which(executable) is None:
+        print(f"Install {executable} before collecting from {host}. {install_url}")
+    print(f"Check your sign-in with `{executable} auth status --hostname {host}`.")
+    print(f"If needed, sign in with `{executable} auth login --hostname {host}`.")
+
+
+def setup_config(path):
+    path = path.resolve()
+    try:
+        config = read_config(path)
+    except FileNotFoundError:
+        config = {}
+    else:
+        load_config(path)
+
+    people = config.setdefault("people", {})
+    if not isinstance(people, dict):
+        raise ValueError("Set people to a mapping from profile names to settings.")
+
+    try:
+        while not (name := input("Profile name: ").strip()):
+            print("Enter a profile name.", file=sys.stderr)
+        person = person_config(config, name) if name in people else {}
+        people[name] = person
+        providers = prompt_list("Providers", {"github", "gitlab"}.__contains__,
+                                "github, gitlab, or both", normalize=str.lower)
+        if "github" in providers:
+            show_auth_guidance("gh", "github.com", "https://cli.github.com/")
+            logins = prompt_list("GitHub logins", LOGIN.fullmatch, "one or more GitHub logins")
+            repositories = prompt_list("GitHub repositories", GITHUB_REPOSITORY.fullmatch,
+                                       "one or more owner/repository names", normalize=str.lower)
+            merge_list(person, "github", logins, normalize=str.lower)
+            merge_list(config, "repositories", repositories, normalize=str.lower)
+        if "gitlab" in providers:
+            hosts = prompt_list("GitLab hosts", valid_host, "hostnames such as gitlab.com",
+                                normalize=str.lower)
+            for host in hosts:
+                show_auth_guidance("glab", host, "https://docs.gitlab.com/cli/")
+                logins = prompt_list(f"GitLab logins on {host}", LOGIN.fullmatch,
+                                     "one or more GitLab logins")
+                projects = prompt_list(f"GitLab projects on {host}", GITLAB_PROJECT.fullmatch,
+                                       "one or more group/project paths")
+                merge_host_list(person.setdefault("gitlab", {}), host, logins, normalize=str.lower)
+                merge_host_list(config.setdefault("gitlab_repositories", {}), host, projects)
+    except (EOFError, KeyboardInterrupt):
+        print("\nSetup canceled.", file=sys.stderr)
+        return 1
+
+    config.setdefault("database", "evidence.sqlite3")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as output:
+        temporary_path = Path(output.name)
+        try:
+            yaml.safe_dump(config, output, sort_keys=False, allow_unicode=True)
+            output.close()
+            temporary_path.replace(path)
+        finally:
+            temporary_path.unlink(missing_ok=True)
+    print(f"Saved profile {name!r} to {path}")
+    return 0
+
+
 
 @contextmanager
 def collection_progress(scope, kind, marker):
@@ -144,6 +246,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=Path("evidence.yml"))
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("setup", help="Configure a profile and repositories interactively")
     collection = commands.add_parser("collect", help="Collect GitHub PR or local commit evidence")
     collection.add_argument("--repository", help="Collect only this configured repository path")
     collection.add_argument("--provider", choices=("github", "gitlab"))
@@ -184,6 +287,8 @@ def main(argv=None):
     universe.add_arguments(commands.add_parser("universe", help="Render the interactive principle map"))
     args = parser.parse_args(argv)
     try:
+        if args.command == "setup":
+            return setup_config(args.config)
         if args.command == "dashboard":
             dashboard.run(args)
             return 0

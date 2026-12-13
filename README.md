@@ -55,11 +55,20 @@ glab auth status --hostname gitlab.example.com
 
 ### 3. Configure and collect
 
-Copy `evidence.example.yml` to `evidence.yml`, or create it in the directory
-where you will run copy-me. Replace the sample hostname, project path, and
-login. Use the same hostname under the project and the person's GitLab
-accounts. Collection requires GitLab credentials and can run before you
-configure a model.
+Run `copy-me setup` from the directory where you want to keep `evidence.yml`.
+Enter a profile name (such as `engineer`), then choose `github`, `gitlab`, or
+`github,gitlab`. Enter comma-separated account logins and repository paths
+when prompted. For GitLab, enter the hosts you use, such as `gitlab.com` or
+`gitlab.example.com`, then provide logins and projects for each host.
+Setup shows the `gh` or `glab` commands to check your sign-in and authenticate
+for each selected host. If a CLI is missing, setup also shows where to install it.
+
+Use `copy-me --config /path/to/evidence.yml setup` to choose another file.
+Running setup again adds accounts and repositories to the existing config.
+Repository lists are shared by all profiles in the file. Collection requires
+credentials for the selected provider and can run before you configure a model.
+
+For manual configuration, use `evidence.example.yml` or follow this GitLab example.
 
 ```yaml
 database: evidence.sqlite3
