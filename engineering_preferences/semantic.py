@@ -240,7 +240,8 @@ def save_inputs(db, encoder, items, previous, version=INPUT_VERSION):
     return len(pending), len(items) - len(pending), sum(row[-2] for row in rows[promoted:])
 
 
-def index(db, encoder, *, limit=None, batch_size=BATCH, progress=report, version=INPUT_VERSION, selection=None):
+def index(db, encoder, *, limit=None, batch_size=BATCH, progress=report, version=INPUT_VERSION,
+          selection=None, target_ids=None):
     started = monotonic()
     stats = Counter()
     total = db.execute("SELECT COUNT(*) FROM changes").fetchone()[0]
@@ -277,6 +278,8 @@ def index(db, encoder, *, limit=None, batch_size=BATCH, progress=report, version
                 FROM semantic_embeddings WHERE model=? AND input_version=? AND change_id=?""",
                 (encoder.model, version, change_id))}
             for target in store.evidence_targets(change_id, json.loads(raw)):
+                if target_ids is not None and target.id not in target_ids:
+                    continue
                 text = evidence_text(target, version)
                 if text:
                     items.append(Input(target.id, change_id, target.kind, text, target.fingerprint, change_hash))

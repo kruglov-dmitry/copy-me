@@ -75,10 +75,13 @@ def _quality_metrics(counts, minimum):
     }
 
 
-def measure(db, person, encoder, settings, selection, held_out, registry, *, version, k, minimum, common):
+def measure(db, person, encoder, settings, selection, held_out, registry, *, version, k, minimum, common, frozen_ids):
     started = monotonic()
     np = semantic.numpy()
     metadata, vectors = semantic.evidence_matrix(db, encoder.model, np, version, selection)
+    indices = [index for index, row in enumerate(metadata) if row[0] in frozen_ids]
+    metadata = [metadata[index] for index in indices]
+    vectors = vectors[indices]
     prototypes = semantic.category_vectors(db, encoder, registry, np, version) if metadata else {}
     keys = [key for key, item in registry.items() if not item["archived"]]
     category_items = {key: tuple(semantic.category_inputs(registry[key], version)) for key in keys}
@@ -163,6 +166,25 @@ def source_versions(db, selected):
     return versions
 
 
+def freeze_targets(db, selected, versions):
+    population = {}
+    for change in sorted(selected):
+        row = db.execute("SELECT payload FROM changes WHERE id=?", (change,)).fetchone()
+        if row is None:
+            continue
+        population[change] = {}
+        for target in store.evidence_targets(change, json.loads(row[0])):
+            inputs = {version: opaque(value) for version in versions
+                      if (value := semantic.evidence_text(target, version))}
+            if inputs:
+                population[change][target.id] = {"fingerprint": target.fingerprint, "inputs": inputs}
+    return population
+
+
+def target_population(plan, selected):
+    return {change: set(plan["targets"][change]) for change in selected}
+
+
 def snapshot_model(encoder):
     return {"id": encoder.model, "provider": getattr(encoder, "provider", None),
             "pooling": getattr(encoder, "pooling", None), "threads": getattr(encoder, "threads", None),
@@ -172,8 +194,8 @@ def snapshot_model(encoder):
 
 def read_plan(report, person):
     plan = report.get("evaluation_plan", report) if isinstance(report, dict) else None
-    if not isinstance(plan, dict) or plan.get("person") != person or plan.get("version") != 1:
-        raise ValueError("Select a versioned evaluation report for this profile.")
+    if not isinstance(plan, dict) or plan.get("person") != person or plan.get("version") != 2:
+        raise ValueError("Regenerate the evaluation report for this profile to freeze individual evidence targets.")
     plan = dict(plan)
     checksum = plan.pop("checksum", None)
     if checksum != opaque(plan):
@@ -190,6 +212,8 @@ def read_plan(report, person):
     if (training & held_out or not isinstance(plan.get("sources"), dict)
             or set(plan["sources"]) != training | held_out or plan.get("scope") not in {"profile", "all"}):
         raise ValueError("The evaluation plan source map or scope is invalid.")
+    if not isinstance(plan.get("targets"), dict) or set(plan["targets"]) != training | held_out:
+        raise ValueError("The evaluation plan target map is invalid.")
     return {**plan, "checksum": checksum}
 
 
@@ -205,6 +229,11 @@ def validate_sources(db, plan, selected):
 
 def validate_plan(db, plan, selected, encoder=None):
     validate_sources(db, plan, selected)
+    live = freeze_targets(db, selected, plan["model"]["input_versions"])
+    for change in sorted(selected):
+        for target, snapshot in plan["targets"][change].items():
+            if live.get(change, {}).get(target) != snapshot:
+                raise ValueError(f"Frozen target is missing or changed: {target}. Restore the frozen source or regenerate the plan.")
     if store.taxonomy_fingerprint(store.category_registry(db)) != plan["taxonomy"]:
         raise ValueError("The evaluation taxonomy has changed. Restore it or create a new plan.")
     if encoder is not None and snapshot_model(encoder) != plan["model"]:
@@ -221,12 +250,13 @@ def evaluate(db, person, encoder, settings, *, limit, seed, k, minimum, build_in
         held_out = set(ordered[:max(1, len(ordered) // 5)])
         registry = store.category_registry(db)
         plan = {
-            "version": 1, "person": person, "scope": scope, "seed": seed,
+            "version": 2, "frozen_at": store.now(), "person": person, "scope": scope, "seed": seed,
             "splits": {"training": sorted(selected - held_out), "held-out": sorted(held_out)},
             "sources": source_versions(db, selected), "taxonomy": store.taxonomy_fingerprint(registry),
             "registry": registry, "model": snapshot_model(encoder), "settings": settings,
             "top_k": k, "minimum_judgments": minimum,
         }
+        plan["targets"] = freeze_targets(db, selected, plan["model"]["input_versions"])
         plan["checksum"] = opaque(plan)
     else:
         plan = read_plan(report, person)
@@ -236,23 +266,24 @@ def evaluate(db, person, encoder, settings, *, limit, seed, k, minimum, build_in
         registry, settings = plan["registry"], plan["settings"]
         seed, k, minimum = plan["seed"], plan["top_k"], plan["minimum_judgments"]
     versions = tuple(plan["model"]["input_versions"])
-    indexing = {version: semantic.index(db, encoder, selection=selected, version=version)
+    frozen = {key: value for targets in plan["targets"].values() for key, value in targets.items()}
+    indexing = {version: semantic.index(db, encoder, selection=selected, version=version,
+                                       target_ids={key for key, snapshot in frozen.items() if version in snapshot["inputs"]})
                 for version in versions} if build_index else {}
     indexed = {
-        version: {row[0] for row in semantic.current_evidence_rows(db, encoder.model, version=version, selection=selected)}
+        version: {row[0] for row in semantic.current_evidence_rows(db, encoder.model, version=version, selection=selected)
+                  if row[0] in frozen and version in frozen[row[0]]["inputs"]}
         for version in versions
     }
-    if not build_index:
-        for change in selected:
-            row = db.execute("SELECT payload FROM changes WHERE id=?", (change,)).fetchone()
-            for item in store.evidence_targets(change, json.loads(row[0])):
-                if any(semantic.evidence_text(item, version) and item.id not in indexed[version] for version in versions):
-                    raise ValueError("The evaluation cache is incomplete. Rerun without --cached-only.")
+    for version in versions:
+        expected = {key for key, snapshot in frozen.items() if version in snapshot["inputs"]}
+        if expected - indexed[version]:
+            raise ValueError("The frozen evaluation cache is incomplete. Rerun without --cached-only.")
     common = set.intersection(*indexed.values())
     results = []
     for version in versions:
         result = measure(db, person, encoder, settings, selected, held_out, registry,
-                         version=version, k=k, minimum=minimum, common=common)
+                         version=version, k=k, minimum=minimum, common=common, frozen_ids=indexed[version])
         results.append({**result, "indexing": indexing.get(version)})
     validate_plan(db, plan, selected, encoder)
     try:

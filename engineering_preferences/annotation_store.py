@@ -318,14 +318,18 @@ def remember(db, person, changes):
                    (person, now(), canonical(changes)))
 
 
-def undo_review(db, person, *, selection=None):
+def undo_review(db, person, *, selection=None, population=None):
     with db:
         db.execute("BEGIN IMMEDIATE")
         events = db.execute("""SELECT id,changes FROM annotation_actions WHERE person=? AND undone=0
                                ORDER BY id DESC""", (person,))
         for event_id, payload in events:
             changes = json.loads(payload)
-            if selection is None or all(keys[0] in selection for _, keys, _, _ in changes):
+            in_changes = selection is None or all(keys[0] in selection for _, keys, _, _ in changes)
+            in_targets = population is None or all(
+                len(keys) == 1 or keys[1] in population.get(keys[0], ()) for _, keys, _, _ in changes
+            )
+            if in_changes and in_targets:
                 break
         else:
             return None

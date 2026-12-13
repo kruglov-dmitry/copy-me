@@ -252,7 +252,7 @@ def searchable_comment(record):
     return " ".join(record.get(field) or "" for field in ("path", "body", "diff_hunk"))
 
 
-def browse(db, person, configuration, filters, *, boundary=None, reverse=False, selection=None):
+def browse(db, person, configuration, filters, *, boundary=None, reverse=False, selection=None, population=None):
     registry = {entry["key"]: entry for entry in store.categories(db)}
     category = filters.get("category")
     if category:
@@ -315,7 +315,7 @@ def browse(db, person, configuration, filters, *, boundary=None, reverse=False, 
                 identifiers.append(target.id)
                 identifiers.extend(comment_id(change, group, item["id"]) for group, item in target.source)
         identifiers.extend(target.id for target in targets.values() if target.kind in {"file", "hunk"})
-        if status == "rereview" and not kind and not category:
+        if status == "rereview" and not kind and not category and population is None:
             identifiers.extend(sorted((reviews.keys() | decisions.keys()) - targets.keys()))
         if status in {"inspected", "uninspected"}:
             inspected = db.execute("SELECT fingerprint FROM evidence_inspections WHERE person=? AND change_id=?",
@@ -324,6 +324,8 @@ def browse(db, person, configuration, filters, *, boundary=None, reverse=False, 
             if (status == "inspected") != bool(fresh):
                 continue
             identifiers = [change]
+        if population is not None:
+            identifiers = [identifier for identifier in identifiers if identifier in population[change]]
         if reverse:
             identifiers.reverse()
         if boundary and change == boundary[0] and boundary[1] in identifiers:
@@ -337,7 +339,7 @@ def browse(db, person, configuration, filters, *, boundary=None, reverse=False, 
             if kind and kind != target.kind and status not in {"inspected", "uninspected"}:
                 continue
             human = decisions.get(target.id, [])
-            if target.kind in {"thread", "comment"} and target.id not in discussions:
+            if population is None and target.kind in {"thread", "comment"} and target.id not in discussions:
                 continue
             if category and not any(item["effective_category"] == category and item["decision"] == "confirmed"
                                     for item in store.current_decisions(target, human)):
@@ -355,9 +357,9 @@ def browse(db, person, configuration, filters, *, boundary=None, reverse=False, 
             yield change, target.id, description, target.kind, display_status, attribution.label(target)
 
 
-def next_target(db, person, configuration, filters, change, target, *, reverse=False, selection=None):
+def next_target(db, person, configuration, filters, change, target, *, reverse=False, selection=None, population=None):
     return next(browse(db, person, configuration, filters, boundary=(change, target),
-                       reverse=reverse, selection=selection), None)
+                       reverse=reverse, selection=selection, population=population), None)
 
 
 def select(name, choices, current, *, placeholder=None):

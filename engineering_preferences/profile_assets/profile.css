@@ -280,3 +280,15 @@ summary { cursor: pointer; color: var(--accent); }
   .review-editor { max-height: 65dvh; }
   .review-actions { position: sticky; bottom: 0; z-index: 1; }
 }
+.selected-categories {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
+  padding: .35rem;
+  width: 100%;
+}
+.selected-categories button, [data-category-shortcuts] button { margin: .15rem; }
+.annotation-category-options [data-category-option] { padding-block: .25rem; }
+.annotation-category-options [data-category-option] small { display: block; }
+.annotation-category-options [data-category-option][hidden] { display: none; }

@@ -1,12 +1,3 @@
-document.addEventListener("input", (event) => {
-  const search = event.target.closest("[data-category-search]");
-  if (!search) return;
-  const query = search.value.toLowerCase();
-  for (const option of search.form.querySelectorAll("[data-category-option]")) {
-    option.hidden = !option.firstElementChild.checked && !option.textContent.toLowerCase().includes(query);
-  }
-});
-
 const reviewStatus = document.querySelector("[data-save-status]");
 const draftGuard = document.querySelector("[data-draft-guard]");
 const drafts = new Set();
@@ -83,6 +74,8 @@ function guardNavigation(destination, go) {
     return;
   }
   draftGuard.returnValue = "stay";
+  draftGuard.querySelector('button[value="save"]').textContent =
+    drafts.size === 1 && [...drafts][0].id === "review-categories" ? "Save as relevant" : "Save";
   draftGuard.addEventListener("close", () => {
     if (draftGuard.returnValue === "discard") {
       drafts.clear();
@@ -197,4 +190,113 @@ if (reviewWorkspace) {
     if (key === "/" || key === "n") control.focus();
     else control.click();
   });
+}
+
+const picker = document.getElementById("review-categories");
+if (picker) {
+  const search = picker.querySelector("[data-category-search]");
+  const options = [...picker.querySelectorAll("[data-category-option]")];
+  const byKey = new Map(options.map((row) => [row.querySelector("input").value, row]));
+  const selected = picker.querySelector("[data-selected-categories]");
+  const shortcuts = picker.querySelector("[data-category-shortcuts]");
+  const preferences = shortcuts ? JSON.parse(shortcuts.dataset.preferences) : null;
+  const normalize = (value) => value.toLocaleLowerCase().trim().replace(/\s+/g, " ");
+  function fuzzy(haystack, term) {
+    let matched = 0;
+    for (const char of haystack) {
+      if (char === term[matched]) matched++;
+      if (matched === term.length) return true;
+    }
+    return false;
+  }
+  function searchCategories() {
+    const query = normalize(search.value);
+    const terms = query.split(" ").filter(Boolean);
+    const ranked = options.map((row, index) => {
+      const name = normalize(row.dataset.categoryName);
+      const definition = [...row.querySelectorAll("small")].map((item) => normalize(item.textContent)).join(" ");
+      const rank = !query ? 0 : name === query ? 0 : name.startsWith(query) ? 1 :
+        terms.every((term) => name.includes(term) || definition.includes(term)) ? 2 :
+        fuzzy(name, query) ? 3 : 4;
+      row.hidden = rank === 4 && !row.querySelector("input").checked;
+      return { row, rank, index };
+    });
+    ranked.sort((a, b) => a.rank - b.rank || a.index - b.index);
+    for (const { row } of ranked) row.parentElement.append(row);
+  }
+  function shortcut(key, remove = false) {
+    const row = byKey.get(key);
+    if (!row) return null;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = row.dataset.categoryName + (remove ? " ×" : "");
+    button.setAttribute("aria-label", (remove ? "Remove " : "Toggle ") + row.dataset.categoryName);
+    button.addEventListener("click", () => row.querySelector("input").click());
+    return button;
+  }
+  function updateSelection() {
+    const chips = options.filter((row) => row.querySelector("input").checked)
+      .map((row) => shortcut(row.querySelector("input").value, true));
+    selected.replaceChildren(...chips);
+    if (!chips.length) selected.textContent = "None";
+  }
+  function updateShortcuts() {
+    for (const [selector, label, keys] of [
+      ["[data-pinned-categories]", "Pinned", preferences.pins],
+      ["[data-recent-categories]", "Recent", preferences.recent.filter((key) => !preferences.pins.includes(key))],
+    ]) {
+      const element = shortcuts.querySelector(selector);
+      const buttons = keys.map((key) => shortcut(key)).filter(Boolean);
+      element.replaceChildren(...(buttons.length ? [label + " ", ...buttons] : []));
+    }
+    for (const button of picker.querySelectorAll("[data-pin-category]")) {
+      const pinned = preferences.pins.includes(button.dataset.pinCategory);
+      button.textContent = pinned ? "Unpin" : "Pin";
+      button.setAttribute("aria-label", button.textContent + " " + byKey.get(button.dataset.pinCategory).dataset.categoryName);
+      button.setAttribute("aria-pressed", pinned ? "true" : "false");
+    }
+  }
+  search.addEventListener("input", searchCategories);
+  picker.addEventListener("change", (event) => {
+    if (event.target.name === "category") {
+      updateSelection();
+      searchCategories();
+    }
+  });
+  const newCategory = picker.elements.new_category;
+  newCategory?.addEventListener("input", () => {
+    const name = normalize(newCategory.value);
+    const similar = options.find((row) => {
+      const existing = normalize(row.dataset.categoryName);
+      return name.length >= 4 && (existing.includes(name) || name.includes(existing));
+    });
+    picker.querySelector("[data-duplicate-category]").textContent =
+      similar ? "Similar category: " + similar.dataset.categoryName : "";
+  });
+  if (preferences) {
+    updateShortcuts();
+    picker.addEventListener("click", async (event) => {
+      const button = event.target.closest("[data-pin-category]");
+      if (!button || button.disabled) return;
+      button.disabled = true;
+      try {
+        const response = await fetch("/categories/pin", {
+          method: "POST", headers: { Accept: "application/json" },
+          body: new URLSearchParams({
+            token: picker.elements.token.value, category: button.dataset.pinCategory,
+            pinned: preferences.pins.includes(button.dataset.pinCategory) ? "0" : "1",
+          }),
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error);
+        preferences.pins = result.pins;
+        updateShortcuts();
+      } catch {
+        status("Could not save this pin.");
+      } finally {
+        button.disabled = false;
+      }
+    });
+  }
+  updateSelection();
 }
