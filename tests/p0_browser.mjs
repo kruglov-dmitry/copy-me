@@ -42,6 +42,9 @@ try {
     if (message.method === "Fetch.requestPaused") {
       void cdp("Fetch.failRequest", {requestId: message.params.requestId, errorReason: "InternetDisconnected"});
     }
+    if (message.method === "Runtime.exceptionThrown") {
+      console.error(message.params.exceptionDetails.exception?.description || message.params.exceptionDetails.text);
+    }
   });
   const cdp = (method, params = {}) => new Promise((resolve, reject) => {
     const id = ++next;
@@ -60,25 +63,73 @@ try {
     }
     assert.fail("Timed out: " + expression);
   };
+  await cdp("Runtime.enable");
   await cdp("Page.navigate", {url});
   await wait("document.querySelector('[data-shortcut-help]') && typeof reviewWorkspace !== 'undefined'");
   const baseTarget = await js("document.querySelector('[data-review-target]').dataset.reviewTarget");
-  for (const [width, height] of [[1280,800],[1440,900],[768,900],[390,844]]) {
+  for (const [width, height] of [[1280,800],[1440,900],[1920,1080],[768,900],[390,844]]) {
     await cdp("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor:1, mobile:false});
     await delay(100);
     assert(await js("document.documentElement.scrollWidth <= innerWidth + 1"), "horizontal overflow at " + width);
-    if (width > 900) {
-      const before = await js("document.querySelector('.review-actions').getBoundingClientRect().bottom");
-      await js("document.querySelector('.review-evidence').scrollTop=450");
-      const after = await js("document.querySelector('.review-actions').getBoundingClientRect().bottom");
-      assert(before <= height + 1 && after <= height + 1, "offscreen actions at " + width + " (" + before + ", " + after + ")");
+    const layout = await js(`(() => {
+      const get = (s) => document.querySelector(s);
+      const evidence = get(".review-evidence");
+      const editor = get(".review-editor");
+      const footer = get(".review-actions");
+      const confirm = get('button[value="continue"]');
+      const reachable = (element) => {
+        const {left, top, width, height} = element.getBoundingClientRect();
+        return element.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+      };
+      const vertical = (column) => [column, ...column.querySelectorAll("*")]
+        .filter((element) => /^(auto|scroll)$/.test(getComputedStyle(element).overflowY)
+          && element.getBoundingClientRect().height > 0 && element.scrollHeight > element.clientHeight + 1)
+        .map((element) => element.className || element.tagName);
+      evidence.scrollTop = 450;
+      editor.scrollTop = 0;
+      const top = get(".category-toolbar").getBoundingClientRect().bottom;
+      const bottom = editor.getBoundingClientRect().bottom;
+      const rows = [...editor.querySelectorAll("[data-category-option]")].filter((row) => {
+        const bounds = row.getBoundingClientRect();
+        return bounds.top >= top - 1 && bounds.bottom <= bottom && reachable(row.querySelector("input"))
+          && reachable(row.querySelector("summary"));
+      }).length;
+      const columns = [get(".review-queue"), evidence, get(".review-annotation")];
+      return {scrollAreas: columns.map(vertical), evidenceScroll: evidence.scrollTop,
+        confirm: reachable(confirm), overlap: bottom > footer.getBoundingClientRect().top + 1, rows};
+    })()`);
+    assert(layout.scrollAreas.every((areas) => areas.length <= 1), JSON.stringify({width, layout}));
+    assert(layout.evidenceScroll > 0 && layout.confirm && !layout.overlap, JSON.stringify({width, layout}));
+    if (width === 1440) {
+      assert(layout.rows >= 8, "visible category rows: " + layout.rows);
+      console.log(layout.rows + " fully visible category rows at 1440×900");
     }
   }
   await cdp("Emulation.setDeviceMetricsOverride", {width:1440,height:900,deviceScaleFactor:1,mobile:false});
+  await delay(150);
+  assert(await js("!document.querySelector('.review-queue').hidden && !matchMedia('(max-width: 900px)').matches"),
+    JSON.stringify(await js("[innerWidth, matchMedia('(max-width: 900px)').matches, document.querySelector('.review-queue').hidden, document.querySelector('[data-review-layout]').dataset.reviewLayout]")));
   assert(await js("document.body.innerText.includes('Why this discussion qualified')"));
   assert.equal(await js("document.querySelectorAll('[data-category-option]').length"), 150);
+  assert(await js("document.querySelector('[data-selected-categories]').hidden"));
+  const definition = 'document.querySelector("[data-category-option] .category-definition")';
+  assert.equal(await js(definition + ".open"), false);
+  const evidenceOffset = await js("document.querySelector('.review-evidence').scrollTop");
+  await js(definition + ".querySelector('summary').click()");
+  assert.equal(await js(definition + ".open"), true);
+  assert.equal(await js("document.querySelector('.review-evidence').scrollTop"), evidenceOffset);
+  assert(await js("document.querySelector('[data-selected-categories]').hidden"));
+  await js(definition + ".querySelector('summary').click()");
+  const navWidth = () => js("document.querySelector('.review-queue').getBoundingClientRect().width");
+  const originalWidth = await navWidth();
+  await js("document.querySelector('[data-queue-size]').focus()");
+  await cdp("Input.dispatchKeyEvent", {type:"keyDown",key:"End",code:"End",windowsVirtualKeyCode:35});
+  await cdp("Input.dispatchKeyEvent", {type:"keyUp",key:"End",code:"End",windowsVirtualKeyCode:35});
+  await wait("document.querySelector('.review-queue').getBoundingClientRect().width > " + originalWidth);
   await js("document.querySelector('[data-pin-category=backwards-compatibility]').click()");
+  await js("document.querySelector('[data-category-shortcuts]').closest('details').open = true");
   await wait("document.querySelector('[data-pinned-categories]').textContent.includes('Backwards compatibility')");
+  await js("document.querySelector('[data-category-shortcuts]').closest('details').open = false");
   await js("const categorySearch = document.querySelector('[data-category-search]'); categorySearch.value = 'Synthetic definition 121'; categorySearch.dispatchEvent(new Event('input',{bubbles:true}))");
   assert(await js("document.querySelector('[data-category-name=\"Fixture category 121\"]').hidden === false"));
   await js("categorySearch.focus()");
@@ -93,6 +144,20 @@ try {
   const keys = (key) => js("document.dispatchEvent(new KeyboardEvent('keydown',{key:" + JSON.stringify(key) + ",bubbles:true}))");
   await keys("1");
   assert(await js("document.querySelector('[data-selected-categories] button')"));
+  await js(`(() => {
+    const editor = document.querySelector(".review-editor");
+    editor.scrollTop = 650;
+    document.querySelector("[data-toggle-queue]").click();
+    document.querySelector("[data-toggle-hints]").click();
+  })()`);
+  assert(await js("document.querySelector('.review-queue').hidden && document.querySelector('#review-hint').hidden"));
+  assert.equal(await js("document.querySelector('[data-review-target]').dataset.reviewTarget"), baseTarget);
+  assert(await js(`["[data-category-search]", "[data-selected-categories] button", 'button[value="continue"]'].every((s) => {
+    const element = document.querySelector(s);
+    const {left, top, width, height} = element.getBoundingClientRect();
+    return element.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+  })`), "search, chips and confirm stay reachable while scrolling");
+  assert(await js("document.querySelector('[data-save-status]').textContent.includes('unsaved')"));
   await keys("j");
   assert(await js("document.querySelector('[data-draft-guard]').open"));
   await js("document.querySelector('[data-draft-guard] button[value=stay]').click()");
@@ -115,16 +180,26 @@ try {
   await js("document.querySelector('[data-retry-review]').click()");
   await wait("document.querySelector('[data-review-target]')?.dataset.reviewTarget !== " + JSON.stringify(baseTarget)
              + " && document.querySelector('[data-save-status]')?.textContent.includes('Saved')");
-  if (process.env.P0_SCREENSHOT) {
-    const image = await cdp("Page.captureScreenshot");
-    await writeFile(process.env.P0_SCREENSHOT, Buffer.from(image.data, "base64"));
-  }
   const savedTarget = await js("document.querySelector('[data-review-target]').dataset.reviewTarget");
   const started = await js("performance.timeOrigin");
+  await js("localStorage.clear()");
   await cdp("Page.reload");
   await wait("performance.timeOrigin !== " + started + " && document.querySelector('[data-review-target]')");
   assert.equal(await js("document.querySelector('[data-review-target]').dataset.reviewTarget"), savedTarget);
-  console.log("Chrome passed desktop/mobile layout, draft guard, keyboard focus, network failure/retry, and target advance.");
+  await wait("document.querySelector('.review-queue').hidden && document.querySelector('#review-hint').hidden");
+  await js("document.querySelector('[data-toggle-queue]').click()");
+  assert.equal(await navWidth(), 360);
+  await js("document.querySelector('[data-toggle-hints]').click()");
+  if (process.env.P0_SCREENSHOT) {
+    await js(`(() => {
+      const width = document.querySelector("[data-queue-size]");
+      width.value = ${originalWidth};
+      width.dispatchEvent(new Event("input"));
+    })()`);
+    const image = await cdp("Page.captureScreenshot");
+    await writeFile(process.env.P0_SCREENSHOT, Buffer.from(image.data, "base64"));
+  }
+  console.log("Chrome passed desktop/mobile layout, panel preferences, draft guard, keyboard focus, network failure/retry, and target advance.");
 } finally {
   socket?.close();
   fixture.kill("SIGTERM");

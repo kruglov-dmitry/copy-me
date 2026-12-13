@@ -151,6 +151,20 @@ def update_category_pin(db, person, category, pinned):
     return pins
 
 
+REVIEW_LAYOUT_DEFAULTS = {"queue-wide": "on", "queue-narrow": "off", "queue-width": "224", "hints": "on"}
+
+
+def review_layout(db, person):
+    prefix = f"review-layout:{person}:"
+    return {
+        **REVIEW_LAYOUT_DEFAULTS,
+        **{key[len(prefix):]: value for key, value in db.execute(
+            "SELECT key,value FROM dataset_metadata WHERE substr(key,1,?)=?",
+            (len(prefix), prefix),
+        ) if key[len(prefix):] in REVIEW_LAYOUT_DEFAULTS},
+    }
+
+
 def detail_page(db, person, change_id, change, token, *, configuration=None, focus=None, filters=None, selection=None, plan=None, full_view=False):
     provider, host, repository, number, payload = change
     pull = payload["pull"]
@@ -291,8 +305,9 @@ def detail_page(db, person, change_id, change, token, *, configuration=None, foc
             options.append(
                 f'<div data-category-option data-category-name="{text(entry["label"])}">'
                 f'<label><input type="checkbox" name="category" value="{text(key)}">{text(entry["label"])}</label>'
-                f'{pin}<small>{text(entry["description"])}</small>'
-                + (f'<small>Aliases · {text(aliases)}</small>' if aliases else "") + "</div>"
+                f'{pin}<details class="category-definition"><summary aria-label="Definition of {text(entry["label"])}" '
+                f'title="Show definition">ⓘ</summary><small>{text(entry["description"])}</small>'
+                + (f'<small>Aliases · {text(aliases)}</small>' if aliases else "") + "</details></div>"
             )
         quick = (
             f'<div data-category-shortcuts data-preferences="{text(json.dumps(preferences))}">'
@@ -314,13 +329,23 @@ def detail_page(db, person, change_id, change, token, *, configuration=None, foc
                 ' Unassigned categories will count as irrelevant.</p>'
                 '<button name="exhaustive" value="1">Record exhaustive review</button>'
             )
+        machine = suggestions.get(target.id, "")
+        saved_labels = " · ".join(f'{item["label"]} ({item["decision"]})' for item in items)
         return (
-            f'<p class="attribution">{text(attribution.label(target))}</p>'
-            f'<p>Review · {REVIEW_LABELS[status]}{warning}</p>{labels}{suggestions.get(target.id, "")}'
+            (f'<details class="review-options"><summary class="saved-category-summary" title="{text(saved_labels)}">'
+             f'Saved · {text(saved_labels)}</summary>{labels}</details>' if labels else "")
+            + (f'<details class="review-options"><summary>Machine suggestions</summary>{machine}</details>' if machine else "")
+            + '<details class="review-options"><summary>Evidence review status</summary>'
+            f'<form id="review-disposition" class="annotation-form" data-review-form action="{action}" method="post">{hidden}'
+            f'<label>Evidence review <select name="review">{statuses}</select></label>'
+            f'<button>Save review</button>{exhaustive}</form></details>'
             f'<form id="review-categories" class="annotation-form" data-review-form action="{action}" method="post">{hidden}'
-            '<label>Search categories <input type="search" data-category-search></label>'
-            f'{quick}<div class="selected-categories"><strong>Selected draft</strong><div data-selected-categories></div></div>'
-            f'<fieldset class="annotation-category-options"><legend>Categories</legend>{"".join(options)}</fieldset>'
+            f'<div class="category-toolbar"><p class="review-state">{REVIEW_LABELS[status]}{warning}</p>'
+            '<label><span class="review-sr-only">Search categories</span>'
+            '<input type="search" placeholder="Search categories" data-category-search></label>'
+            '<div class="selected-categories" aria-label="Selected draft categories" data-selected-categories hidden></div></div>'
+            + (f'<details class="review-options"><summary>Pinned and recent</summary>{quick}</details>' if quick else "")
+            + '<details class="review-options" data-review-metadata><summary>Category actions and notes</summary>'
             + ('<label>New category <input name="new_category" maxlength="80"></label>'
                '<p data-duplicate-category role="status"></p>' if not plan else "") +
             f'<input type="hidden" name="definitions" value="{text(json.dumps(definitions))}">'
@@ -336,10 +361,8 @@ def detail_page(db, person, change_id, change, token, *, configuration=None, foc
             '<button name="decision" value="confirmed">Confirm relevance</button>'
             '<button name="decision" value="rejected">Reject relevance</button>'
             '<button name="decision" value="unreviewed">Mark unreviewed</button>'
-            '</div></form>'
-            f'<form id="review-disposition" class="annotation-form" data-review-form action="{action}" method="post">{hidden}'
-            f'<label>Evidence review <select name="review">{statuses}</select></label>'
-            f'<button>Save review</button>{exhaustive}</form>'
+            '</div></details>'
+            f'<fieldset class="annotation-category-options"><legend class="review-sr-only">Categories</legend>{"".join(options)}</fieldset></form>'
         )
 
 
@@ -465,7 +488,7 @@ def detail_page(db, person, change_id, change, token, *, configuration=None, foc
             f'{whole_change}</details>'
         )
     previous_action = (f'<a href="{text(workspace.location(*previous[:2]))}" data-review-nav="previous">'
-                       'Previous evidence</a>' if previous else '<span>Start of queue</span>')
+                       'Previous</a>' if previous else '<span>Start of queue</span>')
     nearby = list(islice(workspace.browse(db, person, configuration, filters, boundary=(change_id, focused),
                                          selection=selection, population=population), 5))
     queue_items = "".join(
@@ -476,24 +499,31 @@ def detail_page(db, person, change_id, change, token, *, configuration=None, foc
     position = next((index + 1 for index, key in enumerate(targets) if key == focused), 1)
     pane = form(targets[focused], pane=True)
     workspace_body = (
-        f'<div class="review-workspace" data-review-target="{focused}">'
-        '<aside class="review-queue" aria-label="Review queue"><details data-review-queue open>'
-        '<summary>Review queue</summary><p><a href="/">Browse and filter queue</a></p>'
-        f'{nav}{upcoming}</details></aside>'
+        f'<div class="review-workspace" data-review-target="{focused}" '
+        f'data-review-layout="{text(json.dumps(review_layout(db, person)))}">'
+        '<div class="review-tools"><button type="button" data-toggle-queue aria-controls="review-queue" aria-expanded="true">'
+        'Queue</button><button type="button" data-toggle-hints aria-controls="review-hint" aria-expanded="true">Hints</button>'
+        '<button type="button" data-shortcut-help aria-label="Keyboard help" title="Keyboard help">?</button></div>'
+        '<aside id="review-queue" class="review-queue" aria-label="Review queue">'
+        '<label class="queue-size">Queue width <input data-queue-size type="range" min="144" max="360" value="224"></label>'
+        '<div class="review-queue-content" tabindex="0"><p><a href="/">Browse and filter queue</a></p>'
+        f'{nav}{upcoming}</div></aside>'
         f'<section class="review-evidence" aria-label="Evidence" tabindex="0">{evidence_body}</section>'
         '<aside class="review-annotation" aria-label="Annotation">'
-        f'<div class="review-editor" tabindex="0"><h2>Annotate {text(targets[focused].kind)}</h2>'
-        f'<p>Target {position} of {len(targets)} in this change</p>{pane}</div>'
+        '<header class="review-editor-header"><div>'
+        f'<h2>Annotate {text(targets[focused].kind)}</h2><span>Target {position} / {len(targets)}</span></div>'
+        '<p id="review-hint">Label concept relevance. Use Position to record support or criticism.</p></header>'
+        f'<div class="review-editor" tabindex="0">{pane}</div>'
         '<div class="review-actions" aria-label="Review actions">'
         '<p data-save-status role="status" aria-live="polite"></p>'
         '<button type="button" data-retry-review hidden>Retry save</button>'
         f'{previous_action}'
         '<button form="review-categories" name="decision" value="continue">Confirm and continue</button>'
-        '<button form="review-disposition" name="move" value="skip">Defer (skip)</button>'
+        '<div class="review-secondary">'
+        '<button form="review-disposition" name="move" value="skip">Defer</button>'
         '<button form="review-disposition" name="move" value="irrelevant">Mark irrelevant</button>'
-        '<button form="review-undo">Undo last review action</button>'
-        '<button type="button" data-open-diff>Related diff</button>'
-        '<button type="button" data-shortcut-help>Keyboard help</button></div></aside></div>'
+        '<button form="review-undo" aria-label="Undo last review action">Undo</button>'
+        '<button type="button" data-open-diff>Related diff</button></div></div></aside></div>'
         '<dialog data-shortcuts><h2>Keyboard shortcuts</h2>'
         '<dl><dt>J / K</dt><dd>Next / previous evidence</dd>'
         '<dt>1–9</dt><dd>Toggle a numbered category</dd><dt>/</dt><dd>Find categories</dd>'
@@ -712,7 +742,7 @@ def create_server(database, person, *, encoder=None, configuration=None, selecti
             if selection is not None and (self.path in {"/suggestions/decide", "/categories", "/categories/pin"} or (match and match[1] not in selection)):
                 self.respond(404)
                 return
-            if not match and self.path not in {"/categories", "/categories/pin", "/suggestions/decide", "/review/undo"}:
+            if not match and self.path not in {"/categories", "/categories/pin", "/suggestions/decide", "/review/undo", "/review/layout"}:
                 self.respond(404)
                 return
             length = self.headers.get("Content-Length", "")
@@ -734,6 +764,19 @@ def create_server(database, person, *, encoder=None, configuration=None, selecti
             back = self.path
             try:
                 with closing(sqlite3.connect(database)) as db:
+                    if self.path == "/review/layout":
+                        key, value = data.get("key"), data.get("value", "")
+                        valid = (
+                            re.fullmatch(r"[0-9]{3}", value) and 144 <= int(value) <= 360
+                            if key == "queue-width" else value in {"on", "off"}
+                        )
+                        if key not in REVIEW_LAYOUT_DEFAULTS or not valid:
+                            raise ValueError("Invalid review layout preference.")
+                        with db:
+                            db.execute("INSERT OR REPLACE INTO dataset_metadata VALUES (?,?)",
+                                       (f"review-layout:{person}:{key}", value))
+                        self.respond(200, b"{}", "application/json")
+                        return
                     identities = None if configuration is None else saved_identities(db, person, configuration)
                     if self.path == "/categories/pin":
                         pins = update_category_pin(db, person, data.get("category"), data.get("pinned") == "1")

@@ -143,16 +143,73 @@ const reviewWorkspace = document.querySelector("[data-review-target]");
 if (reviewWorkspace) {
   const evidence = reviewWorkspace.querySelector(".review-evidence");
   const queue = reviewWorkspace.querySelector(".review-queue");
-  const preferences = reviewWorkspace.querySelector("[data-review-queue]");
+  const queueContent = queue.querySelector(".review-queue-content");
+  const queueToggle = reviewWorkspace.querySelector("[data-toggle-queue]");
+  const queueSize = queue.querySelector("[data-queue-size]");
+  const hints = reviewWorkspace.querySelector("#review-hint");
+  const hintsToggle = reviewWorkspace.querySelector("[data-toggle-hints]");
+  const narrow = matchMedia("(max-width: 900px)");
+  const layout = JSON.parse(reviewWorkspace.dataset.reviewLayout);
+  const token = reviewWorkspace.querySelector("#review-categories input[name=token]").value;
+  let layoutSave = Promise.resolve();
+  function rememberLayout(key, value) {
+    layout[key] = value;
+    layoutSave = layoutSave.then(async () => {
+      try {
+        const response = await fetch("/review/layout", {
+          method: "POST", keepalive: true,
+          body: new URLSearchParams({token, key, value}),
+        });
+        if (!response.ok) throw new Error();
+      } catch {
+        status("Could not save your layout preference.");
+      }
+    });
+  }
   const resizeWorkspace = () => {
     const top = reviewWorkspace.getBoundingClientRect().top + window.scrollY;
     reviewWorkspace.style.setProperty("--review-height", Math.max(0, window.innerHeight - top - 8) + "px");
   };
   resizeWorkspace();
+  const queueKey = () => narrow.matches ? "queue-narrow" : "queue-wide";
+  let queueScroll = Number(sessionStorage.getItem("annotation-queue-scroll") || 0);
+  function showQueue(visible) {
+    queue.hidden = !visible;
+    reviewWorkspace.classList.toggle("queue-hidden", !visible);
+    queueToggle.setAttribute("aria-expanded", visible);
+    if (visible) queueContent.scrollTop = queueScroll;
+  }
+  function restoreQueue() {
+    showQueue(layout[queueKey()] === "on");
+  }
+  queueToggle.addEventListener("click", () => {
+    rememberLayout(queueKey(), queue.hidden ? "on" : "off");
+    restoreQueue();
+  });
   window.addEventListener("resize", resizeWorkspace);
-  if (matchMedia("(max-width: 900px)").matches) preferences.open = false;
-  queue.scrollTop = Number(sessionStorage.getItem("annotation-queue-scroll") || 0);
-  queue.addEventListener("scroll", () => sessionStorage.setItem("annotation-queue-scroll", queue.scrollTop));
+  narrow.addEventListener("change", restoreQueue);
+  restoreQueue();
+  queueContent.addEventListener("scroll", () => {
+    if (queue.hidden) return;
+    queueScroll = queueContent.scrollTop;
+    sessionStorage.setItem("annotation-queue-scroll", queueScroll);
+  });
+  queueSize.value = layout["queue-width"];
+  function sizeQueue() {
+    reviewWorkspace.style.setProperty("--queue-width", queueSize.value + "px");
+  }
+  sizeQueue();
+  queueSize.addEventListener("input", sizeQueue);
+  queueSize.addEventListener("change", () => rememberLayout("queue-width", queueSize.value));
+  function showHints(visible) {
+    hints.hidden = !visible;
+    hintsToggle.setAttribute("aria-expanded", visible);
+  }
+  showHints(layout.hints === "on");
+  hintsToggle.addEventListener("click", () => {
+    rememberLayout("hints", hints.hidden ? "on" : "off");
+    showHints(hints.hidden);
+  });
   const target = document.getElementById("evidence-" + reviewWorkspace.dataset.reviewTarget);
   if (target) {
     evidence.scrollTop += target.getBoundingClientRect().top - evidence.getBoundingClientRect().top;
@@ -214,6 +271,7 @@ if (reviewWorkspace) {
     const control = row ? (!row.hidden && row.querySelector("input")) : actions[key] && document.querySelector(actions[key]);
     if (!control || control.disabled) return;
     event.preventDefault();
+    if (key === "n") control.closest("details").open = true;
     if (key === "/" || key === "n") control.focus();
     else control.click();
   });
@@ -266,7 +324,7 @@ if (picker) {
     const chips = options.filter((row) => row.querySelector("input").checked)
       .map((row) => shortcut(row.querySelector("input").value, true));
     selected.replaceChildren(...chips);
-    if (!chips.length) selected.textContent = "None";
+    selected.hidden = !chips.length;
   }
   function updateShortcuts() {
     for (const [selector, label, keys] of [
