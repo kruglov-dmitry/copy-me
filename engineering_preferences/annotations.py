@@ -9,7 +9,7 @@ from secrets import token_urlsafe
 import sqlite3
 from urllib.parse import parse_qs, urlencode, urlsplit
 
-from . import annotation_store as store
+from . import annotation_store as store, semantic, semantic_ui
 from .dashboard import ASSETS, github_link, page, render_comment, text
 from .evidence import connect
 from .records import comment_id
@@ -66,7 +66,7 @@ def index_page(db, person, query, offset):
     entries = f'<ul class="annotation-results">{"".join(results)}</ul>' if results else "<p>No matching changes.</p>"
     return workspace_page(
         "Collected evidence", f'<p class="breadcrumb">Profile · {text(person)}</p>',
-        '<p><a href="/categories">Manage categories</a></p>'
+        '<p><a href="/categories">Manage categories</a> · <a href="/suggestions">Review machine suggestions</a></p>'
         '<form class="annotation-form" action="/" method="get">'
         f'<label>Repository, change number, or title <input name="q" value="{text(query)}"></label>'
         f'<button>Search</button></form>{entries}<nav>{" · ".join(navigation)}</nav>',
@@ -83,6 +83,7 @@ def detail_page(db, person, change_id, change, token):
     for item in store.get_annotations(db, person, change_id):
         decisions.setdefault(item["target_id"], []).append(item)
     reviews = store.change_reviews(db, person, change_id)
+    suggestions = semantic_ui.detail_suggestions(db, person, change_id, targets, token, decisions)
 
     def form(target):
         items = decisions.get(target.id, [])
@@ -109,7 +110,7 @@ def detail_page(db, person, change_id, change, token):
         action = f'/changes/{change_id}'
         warning = " · source changed or unverified" if stale else ""
         return (
-            f'<p>Review · {REVIEW_LABELS[status]}{warning}</p>{labels}'
+            f'<p>Review · {REVIEW_LABELS[status]}{warning}</p>{labels}{suggestions.get(target.id, "")}'
             '<details><summary>Annotate</summary>'
             f'<form class="annotation-form" action="{action}" method="post">{hidden}'
             f'<label>Category <select name="category" required>{options}</select></label>'
@@ -201,10 +202,14 @@ def categories_page(db, selected, token):
             f'<option value="">Select category</option>{destinations}</select></label>'
             '<button name="action" value="merge">Merge</button></form>'
         )
+    matching = (
+        f'<p><a href="/categories/matches?{text(urlencode({"key": selected}))}">Find matching evidence</a></p>'
+        if entry and not entry["archived"] else ""
+    )
     return workspace_page(
         "Category registry", '<p class="breadcrumb"><a href="/">Collected evidence</a></p>',
         f'<p><a href="/categories">New category</a></p><ul>{items}</ul>'
-        f'<h2>{text(entry.get("label") or "New category")}</h2>'
+        f'<h2>{text(entry.get("label") or "New category")}</h2>{matching}'
         f'<form class="annotation-form" action="/categories" method="post">{hidden}'
         f'<label>Name <input name="label" required maxlength="80" value="{text(entry.get("label"))}"></label>'
         f'<label>Group <input name="category_group" value="{text(entry.get("category_group"))}"></label>'
@@ -215,7 +220,7 @@ def categories_page(db, selected, token):
     )
 
 
-def create_server(database, person):
+def create_server(database, person, *, encoder=None):
     token = token_urlsafe(32)
 
     class EvidenceHandler(BaseHTTPRequestHandler):
@@ -271,6 +276,40 @@ def create_server(database, person):
                     document = categories_page(db, selected, token)
                 self.html(200, document)
                 return
+            if route.path in {"/suggestions", "/suggestions/similar", "/categories/matches"}:
+                params = parse_qs(route.query)
+                try:
+                    with closing(sqlite3.connect(database)) as db:
+                        if route.path == "/suggestions":
+                            raw_offset = params.get("offset", ["0"])[0]
+                            offset = int(raw_offset) if re.fullmatch(r"[0-9]{1,9}", raw_offset) else 0
+                            state = params.get("state", ["suggested"])[0]
+                            saved, skipped = (params.get(name, [""])[0] for name in ("saved", "skipped"))
+                            feedback = ""
+                            if all(re.fullmatch(r"[0-9]{1,3}", value) for value in (saved, skipped)):
+                                feedback = f"<p>{saved} decisions saved · {skipped} already reviewed or changed.</p>"
+                            document = semantic_ui.queue(db, person, state, offset, token, feedback)
+                            title = "Review machine suggestions"
+                        elif route.path == "/suggestions/similar":
+                            target = params.get("target", [""])[0]
+                            run = semantic_ui.run_info(db, person)
+                            model = run[0] if run else (encoder.model if encoder else None)
+                            matches = semantic.similar(db, model, target) if model else []
+                            document = semantic_ui.matches_page(db, matches, token)
+                            title = "Similar evidence"
+                        else:
+                            key = params.get("key", [""])[0]
+                            category = semantic_ui.active_registry(db).get(key)
+                            if not category or encoder is None:
+                                raise ValueError("Select an active category and configure a local embedding model.")
+                            matches = semantic.category_matches(db, encoder, key, limit=semantic_ui.PAGE_SIZE)
+                            document = semantic_ui.matches_page(db, matches, token, category=category)
+                            title = f'Matching evidence · {category["label"]}'
+                except (OSError, ValueError) as error:
+                    document, title = f'<p>{text(error)}</p>', "Semantic index unavailable"
+                self.html(200, workspace_page(title, '<p class="breadcrumb"><a href="/">Collected evidence</a></p>',
+                                              document))
+                return
             match = re.fullmatch(r"/changes/([0-9a-f]{64})", route.path)
             if match:
                 with closing(sqlite3.connect(database)) as db:
@@ -285,7 +324,7 @@ def create_server(database, person):
             if not self.check_host():
                 return
             match = re.fullmatch(r"/changes/([0-9a-f]{64})", self.path)
-            if not match and self.path != "/categories":
+            if not match and self.path not in {"/categories", "/suggestions/decide"}:
                 self.respond(404)
                 return
             length = self.headers.get("Content-Length", "")
@@ -306,7 +345,18 @@ def create_server(database, person):
             back = self.path
             try:
                 with closing(sqlite3.connect(database)) as db:
-                    if match:
+                    if self.path == "/suggestions/decide":
+                        choices = params.get("selection", [])
+                        saved, skipped = semantic_ui.record_selection(db, person, choices, data.get("decision"))
+                        change = data.get("return_change", "")
+                        if re.fullmatch(r"[0-9a-f]{64}", change):
+                            target = json.loads(choices[0])[0]
+                            back = f"/changes/{change}#evidence-{target}"
+                        else:
+                            back = "/suggestions?" + urlencode({
+                                "state": data.get("return_state", "suggested"), "saved": saved, "skipped": skipped,
+                            })
+                    elif match:
                         target = data.get("target", "")
                         if "review" in data:
                             store.set_review(db, person, match[1], target, data["review"])
@@ -335,10 +385,11 @@ def create_server(database, person):
     return ThreadingHTTPServer(("127.0.0.1", 0), EvidenceHandler)
 
 
-def run(database, person):
+def run(database, person, *, config=None, config_directory=None):
     with closing(connect(database)):
         pass
-    with create_server(database, person) as server:
+    encoder = semantic.encoder_for(config, config_directory) if config is not None else None
+    with create_server(database, person, encoder=encoder) as server:
         print(f"Browse evidence at http://127.0.0.1:{server.server_port}/", flush=True)
         try:
             server.serve_forever()

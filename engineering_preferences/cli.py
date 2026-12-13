@@ -258,6 +258,15 @@ def main(argv=None):
     collection.add_argument("--person", help="Limit local collection to this person's author emails")
     annotation = commands.add_parser("annotate", help="Browse and annotate collected evidence locally")
     annotation.add_argument("person", help="Profile key under people")
+    semantics = commands.add_parser("semantic", help="Index evidence and rank categories with a local model")
+    semantic_commands = semantics.add_subparsers(dest="semantic_command", required=True)
+    indexing = semantic_commands.add_parser("index", help="Generate or update evidence embeddings")
+    indexing.add_argument("--limit-changes", type=positive, help="Index a reproducible subset of changes")
+    indexing.add_argument("--batch-size", type=positive, default=16, help="Evidence items per committed batch")
+    suggesting = semantic_commands.add_parser("suggest", help="Rank current embeddings against the category registry")
+    suggesting.add_argument("person", help="Profile key under people")
+    semantic_status = semantic_commands.add_parser("status", help="Report index coverage and latest rankings")
+    semantic_status.add_argument("person", help="Profile key under people")
     analysis = commands.add_parser("analyze", help="Extract and consolidate observations")
     analysis.add_argument("person")
     analysis.add_argument("--limit", type=positive, default=75)
@@ -318,9 +327,27 @@ def main(argv=None):
             from .annotations import run
 
             person_config(config, args.person)
-            run(database_path, args.person)
+            run(database_path, args.person, config=config, config_directory=args.config.parent)
             return 0
         with closing(connect(database_path)) as database:
+            if args.command == "semantic":
+                from . import semantic
+
+                encoder = semantic.encoder_for(config, args.config.parent)
+                try:
+                    if args.semantic_command == "index":
+                        result = semantic.index(database, encoder, limit=args.limit_changes, batch_size=args.batch_size)
+                    else:
+                        person_config(config, args.person)
+                        if args.semantic_command == "suggest":
+                            result = semantic.classify(database, args.person, encoder, semantic.thresholds(config))
+                        else:
+                            result = semantic.status(database, args.person, encoder)
+                except KeyboardInterrupt:
+                    print("Stopped. Committed embedding batches are available for the next run.", file=sys.stderr)
+                    return 130
+                print(json.dumps(result, indent=2))
+                return 0
             if args.command == "export":
                 configured = person_config(config, args.person) if args.person else {}
                 aliases = saved_identities(database, args.person, configured) if args.person else ()

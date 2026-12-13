@@ -1,4 +1,5 @@
 .venv/
+/.copy-me-models/
 __pycache__/
 *.egg-info/
 evidence.yml

@@ -48,3 +48,39 @@ registry. Use `set_annotation`, `get_annotations`, `set_review`, and
 `mark_irrelevant` for human decisions. `filter_evidence` accepts a category ID
 and review status. Category filters match confirmed decisions and follow merge
 redirects.
+
+## Local semantic index
+
+The optional ONNX encoder processes PR descriptions, threads, comments, and
+individual file patches as separate inputs. Only the normalized vectors and
+input metadata are cached in SQLite, keyed by evidence ID, local model content,
+and input-format version. Each batch commits independently. Categories use
+the same encoder for their definitions and positive examples, with negative
+examples kept separately. Registry edits require updating only their vectors.
+
+NumPy ranks current evidence vectors against active category representations.
+The exact search retrieves the closest current human-confirmed or rejected
+example from a different change for each applicable category. The adjusted
+score combines category cosine with example boosts or penalties. Predictions
+and their model and ranking provenance have separate tables from human
+annotations. The explorer checks source and category fingerprints when
+displaying or accepting suggestions, and bulk confirmation skips existing
+human decisions.
+
+### Baseline measurement
+
+The quantized BGE-small English model ran on CPU with four inference threads.
+A seeded sample stratified across the repositories in the existing collection
+contained 259 changes and produced 3,017 indexed targets. Cold indexing took
+87.9 seconds at 425 MiB peak process RSS. A repeat reused all embeddings in
+0.27 seconds. Category ranking took 0.25 seconds, including the initial
+category vectors.
+
+At display threshold 0.62, 1,901 targets had suggestions, including 1,177 close
+rankings marked ambiguous. Another 1,116 had no qualifying category, and none
+met the default 0.76 machine-label threshold. Of 24 hand-labeled engineering
+examples, 15 ranked the intended category first and 16 ranked it in the first
+three. As a limited corpus check, 8 of 13 items containing an explicit testing
+cue ranked Testability in the first three. The cue is a weak proxy for
+Testability, and there were no human-confirmed labels in this sample for
+estimating corpus precision or recall.

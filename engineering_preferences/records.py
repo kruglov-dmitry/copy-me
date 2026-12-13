@@ -35,6 +35,23 @@ CREATE TABLE IF NOT EXISTS evidence_annotations (
     PRIMARY KEY(person, change_id, target_id, category_key)
 );
 CREATE TABLE IF NOT EXISTS dataset_metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS semantic_embeddings (
+    model TEXT NOT NULL, input_version TEXT NOT NULL, target_id TEXT NOT NULL,
+    change_id TEXT, kind TEXT NOT NULL, content_hash TEXT NOT NULL,
+    source_hash TEXT, change_hash TEXT, omitted_tokens INTEGER NOT NULL, vector BLOB NOT NULL,
+    PRIMARY KEY(model,input_version,target_id)
+);
+CREATE INDEX IF NOT EXISTS semantic_change ON semantic_embeddings(model,input_version,change_id);
+CREATE TABLE IF NOT EXISTS semantic_predictions (
+    person TEXT NOT NULL, target_id TEXT NOT NULL, change_id TEXT NOT NULL,
+    source_hash TEXT NOT NULL, state TEXT NOT NULL, candidates TEXT NOT NULL,
+    PRIMARY KEY(person,target_id)
+);
+CREATE INDEX IF NOT EXISTS semantic_prediction_state ON semantic_predictions(person,state,change_id);
+CREATE TABLE IF NOT EXISTS semantic_runs (
+    person TEXT PRIMARY KEY, model TEXT NOT NULL, input_version TEXT NOT NULL,
+    ranked_at TEXT NOT NULL, settings TEXT NOT NULL
+);
 """
 
 

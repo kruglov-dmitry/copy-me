@@ -227,6 +227,65 @@ well to browse the original material on the receiving machine. Annotation
 bundles carry human-authored definitions, examples, notes, and locations as
 written, so share them as private project data.
 
+## Local category suggestions
+
+Install the optional semantic tools with `uv sync --extra semantic` or
+`pip install '.[semantic]'`. Download the tokenizer and quantized ONNX weights
+once. These commands fetch public model files only:
+
+```sh
+mkdir -p .copy-me-models/bge-small-en-v1.5
+curl -fL https://huggingface.co/Xenova/bge-small-en-v1.5/resolve/ea104da/tokenizer.json \
+  -o .copy-me-models/bge-small-en-v1.5/tokenizer.json
+curl -fL https://huggingface.co/Xenova/bge-small-en-v1.5/resolve/ea104da/onnx/model_quantized.onnx \
+  -o .copy-me-models/bge-small-en-v1.5/model.onnx
+```
+
+Index the already collected evidence, rank the categories for a profile, then
+open **Review machine suggestions** in the annotation workspace:
+
+```sh
+copy-me semantic index
+copy-me semantic suggest engineer
+copy-me semantic status engineer
+copy-me annotate engineer
+```
+
+Inference runs locally. The index is shared across profiles. PR descriptions,
+threads, individual comments, and stored file patches receive separate vectors.
+Long inputs are tokenized into windows. Inputs with more than eight windows are
+sampled across their full length, and the index reports how many tokens were
+omitted. `--limit-changes N` provides a reproducible trial. Interrupting indexing
+preserves committed batches, and rerunning it reuses unchanged vectors.
+
+Run `semantic suggest` again after editing categories or reviewing examples.
+**Find matching evidence** on a category page searches the current index as
+soon as the category exists. The explorer distinguishes machine labels,
+suggestions, ambiguous candidates, and uncategorized evidence. Explanation
+links show similar confirmed and rejected examples where they affect the
+ranking. Suggestions and bulk confirmation leave existing human decisions
+intact. Similarity scores are ranking signals.
+
+Optional settings in `evidence.yml`:
+
+```yaml
+semantic:
+  model_path: .copy-me-models/bge-small-en-v1.5
+  pooling: cls
+  provider: CPUExecutionProvider
+  threads: 4
+  display_threshold: 0.62
+  auto_threshold: 0.76
+  ambiguity_margin: 0.035
+  max_candidates: 5
+```
+
+`model_path` is relative to the config file and can point to another local
+BERT-style ONNX feature extractor and tokenizer. Use the pooling mode expected
+by the exported model. An installed local accelerator provider such as
+`CoreMLExecutionProvider` can be selected explicitly. The files' hashes and
+the input format version identify the cached vectors.
+
 ## Local HTML dashboard
 
 Build a dashboard from the observations saved for a configured profile:
