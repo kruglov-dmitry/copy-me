@@ -19,30 +19,71 @@ Feed your agents.
 Copy-me collects GitHub pull requests and GitLab merge requests, extracts
 engineering observations, and generates a local engineering profile.
 
-## GitLab quickstart
+## Install and configure
 
-### 1. Install copy-me
-
-Run these commands from a checkout containing the portable CLI. The virtual
-environment makes both `copy-me` and the bundled model adapter available.
+**Available now from GitHub**
 
 ```sh
-python3 -m venv .venv
-. .venv/bin/activate
-python -m pip install .
+uv tool install 'git+https://github.com/kruglov-dmitry/copy-me.git'
 copy-me --help
+copy-me setup
 ```
 
-For collection and transfer as a standalone tool, run `uv tool install .`
-from the checkout. Once the portable CLI is available on the target branch,
-you can install directly with
-`uv tool install 'git+https://github.com/kruglov-dmitry/copy-me.git'`.
-If you use the bundled model adapter with an isolated tool install, set the
-first element of `model.command` to the absolute path of that tool's Python
-interpreter. On macOS and Linux, locate the tool environment under the
-directory printed by `uv tool dir`. [uv tools guide](https://docs.astral.sh/uv/guides/tools/)
+**After the first PyPI release**
 
-### 2. Sign in to GitLab
+```sh
+uvx copy-me --help
+uvx copy-me setup
+```
+
+Run setup in the directory where you want `evidence.yml` and the default
+`evidence.sqlite3`. Use `--config /path/to/evidence.yml` to select an existing
+configuration. Paths such as the database and local repositories are resolved
+relative to that configuration. Report output paths follow the CLI arguments.
+
+For a persistent installation, use `uv tool install copy-me` or
+`pip install copy-me` in a virtual environment. Upgrade with
+`uv tool upgrade copy-me`, or pin a version with
+`uv tool install copy-me==0.1.0`.
+
+### External tools
+
+- Install `gh` and run `gh auth login` for GitHub collection.
+- Install `glab` and sign in to the configured host for GitLab collection.
+- Install Git for local commit collection or installation directly from GitHub.
+- The Claude Code and Codex adapters require their corresponding external CLI
+  and sign-in when used for analysis.
+
+Help, setup, and evidence transfer require no provider sign-in or model
+configuration. Collection needs credentials for the selected source. Analysis
+can send evidence to the selected model, so authorize that configuration only
+for repositories whose data you can share.
+
+### Migrate from a checkout installation
+
+Keep your configuration and SQLite database. In the environment that holds the
+old installation, run `python -m pip uninstall engineering-preferences`, or
+`uv tool uninstall engineering-preferences` for a tool installation. Install
+the new distribution and check `copy-me --version` from the directory where you
+normally work. If the command still resolves to an older checkout, deactivate
+its virtual environment or check which executable is on your PATH.
+
+### Local development
+
+```sh
+git clone https://github.com/kruglov-dmitry/copy-me.git
+cd copy-me
+uv sync
+uv run copy-me --help
+```
+
+The package requires Python 3.10 or later. CI is configured for Linux and macOS.
+Semantic search additionally depends on wheels for your Python and platform.
+See the [release guide](https://github.com/kruglov-dmitry/copy-me/blob/main/docs/RELEASING.md) for owner setup and validation.
+
+## GitLab quickstart
+
+### 1. Sign in to GitLab
 
 Install `glab` and sign in on the machine that can access the repositories.
 Use your corporate hostname for a self-hosted instance, or `gitlab.com` for
@@ -53,7 +94,7 @@ glab auth login --hostname gitlab.example.com
 glab auth status --hostname gitlab.example.com
 ```
 
-### 3. Configure and collect
+### 2. Configure and collect
 
 Run `copy-me setup` from the directory where you want to keep `evidence.yml`.
 Enter a profile name (such as `engineer`), then choose `github`, `gitlab`, or
@@ -68,7 +109,7 @@ Running setup again adds accounts and repositories to the existing config.
 Repository lists are shared by all profiles in the file. Collection requires
 credentials for the selected provider and can run before you configure a model.
 
-For manual configuration, use `evidence.example.yml` or follow this GitLab example.
+For manual configuration, use the [example configuration](https://github.com/kruglov-dmitry/copy-me/blob/main/evidence.example.yml) or follow this GitLab example.
 
 ```yaml
 database: evidence.sqlite3
@@ -95,7 +136,7 @@ Use `copy-me --config /path/to/evidence.yml collect --provider gitlab`
 to select a config outside the current directory. Relative database paths
 are resolved from that config file.
 
-### 4. Generate reports on the collection machine
+### 3. Generate reports on the collection machine
 
 Add a model configuration to the YAML file and configure an authorized
 endpoint as described in [Model adapter](#model-adapter). Then run:
@@ -112,7 +153,7 @@ Refresh uses all matching saved evidence and reuses cached extraction for
 unchanged inputs. For a smaller initial analysis, use
 `copy-me analyze engineer --limit 75 --output analysis.json`.
 
-### 5. Export to another machine
+### 4. Export to another machine
 
 Choose one of the following workflows.
 
@@ -141,7 +182,7 @@ Each bundle contains `manifest.json` and `records.jsonl.gz`. Inspect the bundle
 locally before transferring the directory. Both raw evidence and derived
 summaries may require organizational authorization to transfer.
 
-### 6. Import and refresh the combined profile
+### 5. Import and refresh the combined profile
 
 On the receiving machine, install copy-me and create a local `people` entry for
 the same person, or reuse their existing entry. The local key can differ
@@ -172,7 +213,24 @@ model:
   authorized_for_repository_data: false
 ```
 
-The example uses the bundled adapter. Set `ENGINEERING_MODEL_ENDPOINT` to the full chat-completions URL of your authorized provider and set `ENGINEERING_MODEL_TOKEN` if required. The endpoint must support JSON object responses. Use the Python executable from the same environment where you installed the CLI.
+The example uses the bundled adapter. Set `ENGINEERING_MODEL_ENDPOINT` to the full chat-completions URL of your authorized provider and set `ENGINEERING_MODEL_TOKEN` if required. The endpoint must support JSON object responses. For bundled adapters, the CLI runs the module with its own installed Python. Explicit interpreter paths and custom adapter commands still work.
+
+### Use Codex with ChatGPT sign-in
+
+Install the Codex CLI and run `codex login` on the machine that runs analysis.
+Replace the `model` block in your configuration with:
+
+```yaml
+model:
+  id: codex/default
+  command: [python, -m, engineering_preferences.codex_adapter]
+  authorized_for_repository_data: false
+```
+
+Set `authorized_for_repository_data` to `true` if your OpenAI account is
+authorized to process the selected repositories' evidence. The adapter uses the Codex
+CLI's built-in default model for `codex/default`. Set an explicit Codex model ID
+to pin the model and keep extraction cache entries attributable to that model.
 
 You can also set `model.command` to another executable and its arguments as a YAML list. The executable receives one UTF-8 JSON object on stdin with `model`, `instructions` and `evidence`. It submits those instructions and evidence to the selected model and writes only the model's JSON object to stdout. Keep provider credentials in the adapter's environment. Set `authorized_for_repository_data` to true only once the adapter and provider are authorized for the selected repositories. Use a distinct model ID when changing versions or settings so cached responses remain attributable.
 
@@ -269,8 +327,10 @@ written, so share them as private project data.
 
 ## Local category suggestions
 
-Install the optional semantic tools with `uv sync --extra semantic` or
-`pip install '.[semantic]'`. Download the tokenizer and quantized ONNX weights
+Install the optional semantic tools after the PyPI release with
+`uv tool install 'copy-me[semantic]'` or `pip install 'copy-me[semantic]'`.
+For one-off use, run `uvx --from 'copy-me[semantic]' copy-me --help`.
+In a checkout, use `uv sync --extra semantic`. Download the tokenizer and quantized ONNX weights
 once. These commands fetch public model files only:
 
 ```sh

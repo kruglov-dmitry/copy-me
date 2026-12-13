@@ -1,4 +1,5 @@
 .venv/
+/dist/
 /.copy-me-models/
 __pycache__/
 *.egg-info/
@@ -11,3 +12,4 @@ skills/
 .DS_Store
 /asset_generation/previews/headers/
 /profiles/
+.idea

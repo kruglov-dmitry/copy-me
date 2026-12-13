@@ -1,0 +1,6 @@
+include README.md pyproject.toml MANIFEST.in
+prune tests
+prune scripts
+prune docs
+prune asset_generation
+global-exclude __pycache__ *.py[cod] .DS_Store

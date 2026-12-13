@@ -17,6 +17,8 @@ class GitHub:
             if result.returncode == 0:
                 break
             failure = result.stderr.lower()
+            if "gh auth login" in failure or "http 401" in failure:
+                raise ValueError("GitHub authentication failed. Run gh auth status and gh auth login.")
             if "rate limit" in failure or "http 429" in failure:
                 if attempt == 3:
                     raise ValueError(

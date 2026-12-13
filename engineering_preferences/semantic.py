@@ -20,6 +20,7 @@ RANKING_VERSION = "cosine-retrieval-v3"
 WINDOW = 192
 MAX_WINDOWS = 8
 BATCH = 16
+INSTALL_EXTRA = "Install semantic support with uv tool install 'copy-me[semantic]' or pip install 'copy-me[semantic]'."
 LOCAL_PROVIDERS = {"CPUExecutionProvider", "CoreMLExecutionProvider", "CUDAExecutionProvider",
                    "DmlExecutionProvider", "ROCMExecutionProvider", "OpenVINOExecutionProvider",
                    "TensorrtExecutionProvider"}
@@ -29,7 +30,7 @@ def numpy():
     try:
         import numpy as np
     except ImportError as error:
-        raise ValueError("Install the optional copy-me semantic dependencies first.") from error
+        raise ValueError(INSTALL_EXTRA) from error
     return np
 
 
@@ -63,7 +64,7 @@ class Encoder:
             import onnxruntime as ort
             from tokenizers import Tokenizer
         except ImportError as error:
-            raise ValueError("Install the optional copy-me semantic dependencies first.") from error
+            raise ValueError(INSTALL_EXTRA) from error
         ort.disable_telemetry_events()
         if self.provider not in ort.get_available_providers():
             raise ValueError(f"ONNX provider {self.provider!r} is unavailable in this installation.")

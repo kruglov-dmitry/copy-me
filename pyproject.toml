@@ -1,9 +1,24 @@
 [project]
-name = "engineering-preferences"
+name = "copy-me"
 version = "0.1.0"
-description = "Extract evidence-backed engineering preferences from GitHub PRs"
+description = "Collect and review GitHub and GitLab evidence and build engineering profiles"
+readme = "README.md"
 requires-python = ">=3.10"
 dependencies = ["PyYAML>=6,<7"]
+keywords = ["code review", "engineering preferences", "github", "gitlab", "evidence"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Topic :: Software Development",
+]
+
+[project.urls]
+Repository = "https://github.com/kruglov-dmitry/copy-me"
+Issues = "https://github.com/kruglov-dmitry/copy-me/issues"
+Documentation = "https://github.com/kruglov-dmitry/copy-me#readme"
 
 [project.optional-dependencies]
 semantic = ["numpy>=1.26,<3", "onnxruntime>=1.20,<2", "tokenizers>=0.21,<1"]
@@ -12,11 +27,21 @@ semantic = ["numpy>=1.26,<3", "onnxruntime>=1.20,<2", "tokenizers>=0.21,<1"]
 copy-me = "engineering_preferences.cli:main"
 
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
+[tool.setuptools]
+include-package-data = false
+
 [tool.setuptools.package-data]
-engineering_preferences = ["taxonomy.yml", "universe_web/*", "universe_web/assets/*", "profile_assets/*.css", "profile_assets/annotation.js", "profile_assets/icons/avatar.svg", "profile_assets/icons/*.png", "profile_assets/fonts/*", "profile_assets/headers/*.webp", "profile_assets/headers/themes.json"]
+engineering_preferences = [
+    "taxonomy.yml",
+    "universe_web/index.html", "universe_web/universe.css", "universe_web/universe.js", "universe_web/assets/*.svg",
+    "profile_assets/profile.css", "profile_assets/annotation.js",
+    "profile_assets/icons/avatar.svg", "profile_assets/icons/*.png",
+    "profile_assets/fonts/pixelify-sans.ttf", "profile_assets/fonts/OFL.txt",
+    "profile_assets/headers/*.webp", "profile_assets/headers/themes.json",
+]
 
 [dependency-groups]
 dev = ["Pillow>=11,<13"]

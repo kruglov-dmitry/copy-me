@@ -2,6 +2,8 @@
 
 import argparse
 from contextlib import closing, contextmanager
+from importlib.metadata import PackageNotFoundError, version
+from importlib.util import find_spec
 import json
 from pathlib import Path
 import re
@@ -244,6 +246,14 @@ def collection_progress(scope, kind, marker):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
+    try:
+        installed_version = version("copy-me")
+    except PackageNotFoundError:
+        try:
+            installed_version = version("engineering-preferences")
+        except PackageNotFoundError:
+            installed_version = "uninstalled"
+    parser.add_argument("--version", action="version", version=f"copy-me {installed_version}")
     parser.add_argument("--config", type=Path, default=Path("evidence.yml"))
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("setup", help="Configure a profile and repositories interactively")
@@ -356,6 +366,8 @@ def main(argv=None):
             if args.command == "semantic":
                 from . import semantic
 
+                if any(find_spec(module) is None for module in ("numpy", "onnxruntime", "tokenizers")):
+                    raise ValueError(semantic.INSTALL_EXTRA)
                 encoder = semantic.encoder_for(config, args.config.parent)
                 try:
                     if args.semantic_command == "index":
@@ -469,8 +481,19 @@ def main(argv=None):
             print(f"Analyzed {result['discussion_count']} evidence contexts")
             return 0
     except FileNotFoundError as error:
+        guidance = {
+            "gh": "Install GitHub CLI and run gh auth login.",
+            "glab": "Install GitLab CLI and run glab auth login --hostname HOST.",
+            "git": "Install Git and put it on PATH.",
+        }
+        if error.filename in guidance:
+            parser.exit(1, f"error: {error.filename} is unavailable. {guidance[error.filename]}\n")
         parser.exit(1, f"error: required file or executable unavailable: {error.filename}\n")
     except subprocess.CalledProcessError as error:
+        adapter = error.cmd[2] if len(error.cmd) > 2 and error.cmd[1] == "-m" else ""
+        if adapter in {"engineering_preferences.claude_adapter", "engineering_preferences.codex_adapter"}:
+            tool = adapter.rsplit(".", 1)[-1].split("_")[0]
+            parser.exit(1, f"error: {tool} adapter failed. Check that the {tool} CLI is installed and signed in.\n")
         parser.exit(1, f"error: {error.cmd[0]} exited with status {error.returncode}\n")
     except subprocess.TimeoutExpired:
         parser.exit(1, "error: model command timed out\n")

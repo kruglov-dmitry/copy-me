@@ -18,6 +18,8 @@ class GitLab:
             capture_output=True, text=True, timeout=90,
         )
         if result.returncode:
+            if "glab auth login" in result.stderr.lower() or re.search(r"\b401\b", result.stderr):
+                raise ValueError(f"GitLab authentication failed. Run glab auth login --hostname {self.host}.")
             if optional and re.search(r"\b(?:403|404)\b", result.stderr):
                 return None
             raise ValueError(f"GitLab request failed for {endpoint}: {result.stderr.strip()}")
