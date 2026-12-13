@@ -7,7 +7,7 @@ import re
 import tempfile
 from threading import Thread
 import unittest
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urljoin
 
 from engineering_preferences import annotation_store as store
 from engineering_preferences.annotations import create_server
@@ -49,6 +49,12 @@ class EvidenceAnnotations(unittest.TestCase):
 
                         status, evidence = request("GET", route)
                         self.assertEqual(status, 200)
+                        stylesheet = re.search(r'<link rel="stylesheet" href="([^"]+)"', evidence)[1]
+                        client.request("GET", urljoin(route, stylesheet))
+                        response = client.getresponse()
+                        self.assertEqual(response.status, 200)
+                        self.assertEqual(response.headers.get_content_type(), "text/css")
+                        self.assertIn(b".annotation-form", response.read())
                         self.assertIn("Original description", evidence)
                         self.assertIn("&lt;script&gt;Review comment&lt;/script&gt;", evidence)
                         self.assertIn("+ new", evidence)

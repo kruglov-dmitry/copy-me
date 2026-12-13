@@ -40,7 +40,7 @@ def get_change(db, change_id):
 
 
 def workspace_page(title, intro, content):
-    return page(title, intro, content, site_label="Evidence annotations")
+    return page(title, intro, content, asset_prefix="/", site_label="Evidence annotations")
 
 
 def index_page(db, person, configuration, filters, boundary, token, selection=None, plan=None):
