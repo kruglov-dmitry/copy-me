@@ -5,7 +5,7 @@ Extract from it YOUR wisdom.
 Browse the evidence behind your engineering principles in a local dashboard.     
 Do not cry if it does same stupid things as you. :D    
 
-**NOTE:** do not run it on proprietary repos!
+**NOTE:** parts of diffs will be fetched in local sqlite db, if you run `analyze` - it will be sent to LLM that you configure.
 
 
 ![Demo of the engineering profile, two principle pages, and two Engineering Universe selections](docs/media/engineering-profile-demo.gif)
