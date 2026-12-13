@@ -1,4 +1,4 @@
-"""Render a static evidence dashboard from curated claims and SQLite records."""
+"""Render a static evidence dashboard from saved observations or a report."""
 
 import argparse
 from collections import Counter, defaultdict
@@ -510,7 +510,25 @@ def build(db, repository, folder, person, analysis=None, header_theme="auto", *,
         f'<ul class="repository-list">{repository_items}</ul>'
         if sources else '<p>No repositories cited.</p>'
     )
+    progress = (analysis or {}).get("analysis_progress")
+    progress_section = ""
+    if progress is not None:
+        completed, total = progress["completed"], progress["total"]
+        repositories, observations = len(sources), progress["observations"]
+        repository_label = "repository" if repositories == 1 else "repositories"
+        observation_label = "observation" if observations == 1 else "observations"
+        bar = (
+            f'<progress aria-labelledby="analysis-progress" value="{completed}" max="{total}"></progress>'
+            if total else ""
+        )
+        progress_section = (
+            '<section class="analysis-progress" aria-labelledby="analysis-progress">'
+            '<h2 id="analysis-progress">Analysis progress</h2>'
+            f'{bar}<p>{completed} / {total} PR contexts analyzed · {total - completed} pending'
+            f' · {repositories} {repository_label} · {observations} {observation_label}</p></section>'
+        )
     content = (
+        progress_section +
         '<section aria-labelledby="principles"><div class="section-head">'
         f'<h2 id="principles">Principles</h2>{map_link}</div>{principle_list}</section>'
         '<section class="repositories" aria-labelledby="repositories">'
@@ -552,7 +570,7 @@ def build(db, repository, folder, person, analysis=None, header_theme="auto", *,
 
 def add_arguments(parser):
     parser.add_argument("--database", type=Path, help="Override the configured SQLite database")
-    parser.add_argument("--folder", type=Path, required=True, help="Source report folder")
+    parser.add_argument("--folder", type=Path, required=True, help="Report folder")
     parser.add_argument("--output", type=Path, help="Write the HTML report to a separate folder")
     parser.add_argument("--anonymize-repos", action="store_true", help="Export repository aliases without original evidence pages")
     parser.add_argument("--repository", help="Default repository for legacy evidence references")
@@ -590,18 +608,25 @@ def run(args):
     if args.anonymize_repos and args.output.is_dir() and any(args.output.iterdir()):
         raise ValueError("--output must be new or empty for an anonymized report")
     analysis = json.loads(args.analysis.read_text(encoding="utf-8")) if args.analysis else None
+    config = read_report_config(args.config)
+    people = config.get("people", {})
     person = args.person or (analysis or {}).get("person")
-    if not person:
-        raise ValueError("--person is required for curated dashboards")
-    requested = args.header_theme
     person_id = args.person_id or (analysis or {}).get("person") or person
+    if person_id is None and len(people) == 1:
+        person_id = next(iter(people))
+    configured = people.get(person_id)
+    if args.person_id and configured is None:
+        raise ValueError(f"No person {person_id!r} in {args.config}")
+    curated = args.person is not None and (args.folder / "principles.json").is_file()
+    use_saved = analysis is None and configured is not None and (args.person_id is not None or not curated)
+    if use_saved:
+        person = args.person or configured.get("name", person_id)
+    if not person:
+        raise ValueError("Select a configured profile with --person-id or provide a curated name with --person")
+    requested = args.header_theme
     avatar = args.avatar
     photo = args.photo
-    config = read_report_config(args.config)
-    if args.person_id or config:
-        configured = config.get("people", {}).get(person_id)
-        if args.person_id and configured is None:
-            raise ValueError(f"No person {person_id!r} in {args.config}")
+    if configured:
         options = (configured or {}).get("profile", {})
         requested = requested or options.get("header_theme")
         if avatar is None and photo is None:
@@ -614,8 +639,21 @@ def run(args):
     photo = optional_photo(photo, avatar, not args.no_photo_prompt)
     database = report_database(args, config)
     target = args.output or args.folder
-    render_universe = analysis is not None and not args.anonymize_repos
-    with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+    if use_saved:
+        from .cli import model_config, person_config
+        from .evidence import connect
+        from .refresh import combined_profile
+
+        if not database.is_file():
+            raise FileNotFoundError(2, "Evidence database unavailable", database)
+        connection = connect(database)
+    else:
+        connection = sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)
+    with closing(connection) as db:
+        if use_saved:
+            model = model_config(config) if "model" in config else None
+            analysis = combined_profile(db, person_id, person_config(config, person_id), model, saved_only=True)
+        render_universe = analysis is not None and not args.anonymize_repos
         with prepared_avatar(photo, avatar, config.get("avatar_generator")) as artwork:
             build(db, args.repository, target, person, analysis, requested or "auto",
                   universe=render_universe, avatar=artwork, source_folder=args.folder,

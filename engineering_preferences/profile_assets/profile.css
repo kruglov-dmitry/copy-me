@@ -66,6 +66,25 @@ h3 { margin: 0; font-size: 1rem; }
 .section-head h2 { margin-top: 1.15rem; }
 .section-head a { font-size: .8rem; text-decoration-color: var(--border); }
 .section-head a:hover, .section-head a:focus-visible { text-decoration-color: currentColor; }
+.analysis-progress { margin: 1.5rem 0; }
+.analysis-progress h2 { margin: 0 0 .45rem; }
+.analysis-progress p { margin: .45rem 0 0; }
+.analysis-progress progress {
+  display: block;
+  appearance: none;
+  width: min(100%, 28rem);
+  height: .75rem;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--accent);
+}
+.analysis-progress progress::-webkit-progress-bar { background: var(--surface); }
+.analysis-progress progress::-webkit-progress-value {
+  background: repeating-linear-gradient(90deg, var(--accent) 0 8px, var(--surface) 8px 10px);
+}
+.analysis-progress progress::-moz-progress-bar {
+  background: repeating-linear-gradient(90deg, var(--accent) 0 8px, var(--surface) 8px 10px);
+}
 a { color: var(--accent); text-underline-offset: .23em; }
 a:hover { color: var(--text-primary); }
 a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }

@@ -189,6 +189,19 @@ PR and MR discussions require the corresponding provider collector.
 
 ## Local HTML dashboard
 
+Build a dashboard from the observations saved for a configured profile:
+
+```sh
+copy-me --config evidence.yml dashboard --person-id engineer --folder profiles/dk-preview
+```
+
+The dashboard can use completed observations from an interrupted refresh,
+including compatible extraction responses already in the model cache.
+It synthesizes principles from the available observations without extracting
+pending contexts. The progress bar shows how many collected PR contexts for the
+profile have been analyzed, how many are pending, and the repository and
+observation counts. One PR can contain several contexts.
+
 Render the HTML dashboard and Engineering Universe from saved analysis and the same SQLite database:
 
 ```sh

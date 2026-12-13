@@ -17,6 +17,10 @@ CREATE TABLE IF NOT EXISTS observations (
     provenance TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(person, id, provenance)
 );
 CREATE INDEX IF NOT EXISTS observation_context ON observations(person, context_id);
+CREATE TABLE IF NOT EXISTS analyzed_contexts (
+    person TEXT NOT NULL, context_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
+    PRIMARY KEY(person, context_id)
+);
 CREATE TABLE IF NOT EXISTS person_identities (
     person TEXT NOT NULL, kind TEXT NOT NULL, host TEXT NOT NULL, value TEXT NOT NULL,
     PRIMARY KEY(person, kind, host, value)

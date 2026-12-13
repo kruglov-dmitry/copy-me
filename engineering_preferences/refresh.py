@@ -3,7 +3,7 @@
 import json
 import re
 
-from .analysis import EXTRACT, SYNTHESIZE, model_call, validate_items
+from .analysis import EXTRACT, SYNTHESIZE, ModelCacheMiss, model_call, validate_items
 from .analysis_progress import AnalysisProgress
 from .evidence import change_discussions
 from .records import all_changes, canonical, opaque, saved_identities, timestamp
@@ -45,10 +45,10 @@ def reference_index(changes):
             for item in payload[group]:
                 if not item.get("html_url"):
                     continue
-                comment_id = opaque("comment", record["id"], group, item["id"])
-                ref = {**base, "comment": comment_id, "comment_id": item["id"], "comment_url": item["html_url"]}
+                identifier = opaque("comment", record["id"], group, item["id"])
+                ref = {**base, "comment": identifier, "comment_id": item["id"], "comment_url": item["html_url"]}
                 by_url[base["url"], item["html_url"]] = ref
-                reports[comment_id] = ref
+                reports[identifier] = ref
         indexed[record["id"]] = (by_url, reports)
     return indexed
 
@@ -69,12 +69,14 @@ def is_portable_summary(item):
     )
 
 
-def extract_model_observations(db, model, context, allowed, progress=None):
-    capture = {"on_request": lambda cached: progress.request("Extraction", cached)} if progress else {}
+def extract_model_observations(db, model, context, allowed, progress=None, *, cache_only=False):
+    options = {"cache_only": True} if cache_only else {}
+    if progress:
+        options["on_request"] = lambda cached: progress.request("Extraction", cached)
     result = model_call(
         db, model, PORTABLE_EXTRACT, context,
         lambda value: validate_items(value, "observations", ("text", "rationale", "origin"), allowed),
-        **capture,
+        **options,
     )
     missing = [item for item in result["observations"] if not is_portable_summary(item.get("portable"))]
     if not missing:
@@ -87,11 +89,12 @@ def extract_model_observations(db, model, context, allowed, progress=None):
         ):
             raise ValueError("The model did not return valid sanitized summaries on retry.")
 
+    if progress:
+        options["on_request"] = lambda cached: progress.request("Summary repair", cached)
     repair = model_call(
         db, model, PORTABLE_REPAIR,
         [{key: item[key] for key in ("text", "rationale")} for item in missing],
-        validate_repair,
-        **({"on_request": lambda cached: progress.request("Summary repair", cached)} if progress else {}),
+        validate_repair, **options,
     )
     # Keep the cached extraction intact and attach the separately cached summaries.
     replacements = iter(repair["portable_summaries"])
@@ -102,65 +105,46 @@ def extract_model_observations(db, model, context, allowed, progress=None):
         ],
     }
 
-def extract_observations(db, person, model, contexts, indexed, sensitive_by_source, *, complete, progress):
-    active = set()
+def checkpoint_observations(db, person, model, context, fingerprint, lookup, sensitive, *,
+                            progress=None, cache_only=False):
+    context_id = context["context_id"]
+    allowed = {(context["pr"], None)} | {
+        (context["pr"], comment["url"]) for comment in context["discussion"] if comment["url"]
+    }
+    result = extract_model_observations(db, model, context, allowed, progress, cache_only=cache_only)
     observations = []
-    discussion_count = 0
-    dates = set()
-    for context in contexts:
-        context_id, source_id = context["context_id"], context["source_id"]
-        active.add(context_id)
-        comments = [comment for comment in context["discussion"] if comment["body"].strip()]
-        if comments:
-            discussion_count += 1
-            for comment in comments:
-                date = timestamp(comment["created_at"])
-                if date:
-                    dates.add(date.date().isoformat())
-        lookup = indexed[source_id][0]
-        allowed = {(context["pr"], None)} | {
-            (context["pr"], comment["url"]) for comment in context["discussion"] if comment["url"]
+    for extracted in result["observations"]:
+        evidence = [lookup[ref["pr"], ref.get("comment")] for ref in extracted["evidence"]]
+        original_fragments = {
+            line.strip().lstrip("+-").strip()
+            for fragment in (
+                *(entry["body"] for entry in context["discussion"]),
+                *(entry["patch"] for entry in context["final_available_files"]),
+            )
+            for line in fragment.splitlines() if len(line.strip()) >= 16
         }
-        result = extract_model_observations(db, model, context, allowed, progress)
-        progress.complete_context(len(result["observations"]))
-        for extracted in result["observations"]:
-            evidence = [lookup[ref["pr"], ref.get("comment")] for ref in extracted["evidence"]]
-            original_fragments = {
-                line.strip().lstrip("+-").strip()
-                for fragment in (
-                    *(entry["body"] for entry in context["discussion"]),
-                    *(entry["patch"] for entry in context["final_available_files"]),
-                )
-                for line in fragment.splitlines() if len(line.strip()) >= 16
-            }
-            sensitive = sensitive_by_source[source_id] | original_fragments
-            clean = {key: scrub(extracted["portable"][key], sensitive) for key in ("text", "rationale")}
-            identifier = opaque("observation", context_id, extracted["origin"], clean,
-                                sorted((ref["pr"], ref["comment"] or "") for ref in evidence))
-            observations.append((person, identifier, context_id, canonical({
-                **extracted, "portable": clean, "evidence": evidence,
-            })))
+        clean = {key: scrub(extracted["portable"][key], sensitive | original_fragments)
+                 for key in ("text", "rationale")}
+        identifier = opaque("observation", context_id, extracted["origin"], clean,
+                            sorted((ref["pr"], ref["comment"] or "") for ref in evidence))
+        observations.append((person, identifier, context_id, canonical({
+            **extracted, "portable": clean, "evidence": evidence,
+        })))
 
     with db:
-        # Keep imported observations even when this installation cannot see their source.
-        if complete:
-            db.execute("DELETE FROM observations WHERE person=? AND provenance='local'", (person,))
-        else:
-            db.executemany(
-                "DELETE FROM observations WHERE person=? AND context_id=? AND provenance='local'",
-                ((person, context_id) for context_id in active),
-            )
-        db.executemany(
-            """INSERT INTO observations VALUES (?,?,?,'local',?)
-               ON CONFLICT(person,id,provenance) DO NOTHING""",
-            observations,
+        db.execute(
+            "DELETE FROM observations WHERE person=? AND context_id=? AND provenance='local'",
+            (person, context_id),
         )
-    return len(active), {
-        "discussions": discussion_count,
-        "from": min(dates) if dates else None,
-        "through": max(dates) if dates else None,
-        "limited": not complete,
-    }
+        db.executemany("INSERT INTO observations VALUES (?,?,?,'local',?) ON CONFLICT DO NOTHING",
+                       observations)
+        db.execute(
+            """INSERT INTO analyzed_contexts VALUES (?,?,?) ON CONFLICT(person,context_id)
+               DO UPDATE SET fingerprint=excluded.fingerprint""",
+            (person, context_id, fingerprint),
+        )
+    if progress:
+        progress.complete_context(len(result["observations"]))
 
 
 def sensitive_metadata(record):
@@ -176,30 +160,81 @@ def sensitive_metadata(record):
     return result
 
 
-def combined_profile(db, person, config, model, limit=None):
+def combined_profile(db, person, config, model, limit=None, *, saved_only=False):
     with AnalysisProgress(limit) as progress:
-        return combine_observations(db, person, config, model, limit, progress)
+        return combine_observations(db, person, config, model, limit, progress, saved_only=saved_only)
 
 
-def combine_observations(db, person, config, model, limit, progress):
+def combine_observations(db, person, config, model, limit, progress, *, saved_only=False):
     changes = list(all_changes(db))
     indexed = reference_index(changes)
     selected = saved_identities(db, person, config)
     identity_values = {value for _, _, value in selected}
-    sensitive = {record["id"]: sensitive_metadata(record) | identity_values for record in changes}
-    progress.set_total(sum(1 for _ in change_discussions(changes, selected, limit)))
-    contexts = change_discussions(changes, selected, limit)
-    count, analysis_scope = extract_observations(
-        db, person, model, contexts, indexed, sensitive, complete=limit is None, progress=progress,
-    )
+    by_source = {record["id"]: record for record in changes}
+    contexts = list(change_discussions(changes, selected))
+    fingerprints = {context["context_id"]: opaque(context) for context in contexts}
+    checkpoints = dict(db.execute(
+        "SELECT context_id,fingerprint FROM analyzed_contexts WHERE person=?", (person,),
+    ))
+    legacy = {key for (key,) in db.execute(
+        "SELECT DISTINCT context_id FROM observations WHERE person=? AND provenance='local'", (person,),
+    ) if key not in checkpoints}
+    selected_contexts = contexts[:limit]
+    if not saved_only:
+        progress.set_total(len(selected_contexts))
+    sensitive = {}
+    for context in selected_contexts:
+        context_id, source_id = context["context_id"], context["source_id"]
+        fingerprint = fingerprints[context_id]
+        if saved_only and (checkpoints.get(context_id) == fingerprint or model is None):
+            continue
+        if source_id not in sensitive:
+            sensitive[source_id] = sensitive_metadata(by_source[source_id]) | identity_values
+        try:
+            checkpoint_observations(
+                db, person, model, context, fingerprint, indexed[source_id][0], sensitive[source_id],
+                progress=None if saved_only else progress, cache_only=saved_only,
+            )
+        except ModelCacheMiss:
+            continue
+
+    prune = not saved_only and limit is None
+    with db:
+        db.execute("BEGIN IMMEDIATE" if prune else "BEGIN")
+        checkpoints = dict(db.execute(
+            "SELECT context_id,fingerprint FROM analyzed_contexts WHERE person=?", (person,),
+        ))
+        if prune:
+            obsolete = (checkpoints.keys() | legacy) - fingerprints.keys()
+            db.executemany("DELETE FROM analyzed_contexts WHERE person=? AND context_id=?",
+                           ((person, key) for key in obsolete))
+            db.executemany("DELETE FROM observations WHERE person=? AND context_id IS ? AND provenance='local'",
+                           ((person, key) for key in obsolete))
+        complete = {key for key, fingerprint in fingerprints.items()
+                    if checkpoints.get(key) == fingerprint or (key in legacy and key not in checkpoints)}
+        rows = db.execute(
+            """SELECT id,context_id,provenance,payload FROM observations WHERE person=?
+               ORDER BY id, provenance DESC""", (person,),
+        ).fetchall()
+
+    analyzed = [context for context in selected_contexts if context["context_id"] in complete]
+    discussions = [[entry for entry in context["discussion"] if entry["body"].strip()]
+                   for context in analyzed]
+    dates = [date.date().isoformat() for entries in discussions for entry in entries
+             if (date := timestamp(entry["created_at"]))]
+    analysis_scope = {
+        "discussions": sum(bool(entries) for entries in discussions),
+        "from": min(dates, default=None),
+        "through": max(dates, default=None),
+        "limited": limit is not None or len(complete) < len(contexts),
+    }
 
     observations, input_items, references = [], [], {}
-    for identifier, provenance, payload in db.execute(
-        """SELECT o.id,o.provenance,o.payload FROM observations o WHERE o.person=? AND
-           (o.provenance='local' OR NOT EXISTS (
-               SELECT 1 FROM observations l WHERE l.person=o.person AND l.id=o.id AND l.provenance='local'
-           )) ORDER BY o.id""", (person,),
-    ):
+    seen = set()
+    for identifier, context_id, provenance, payload in rows:
+        if identifier in seen or (provenance == "local" and context_id not in complete):
+            continue
+        seen.add(identifier)
         item = json.loads(payload)
         refs = []
         for ref in item["evidence"]:
@@ -221,6 +256,12 @@ def combine_observations(db, person, config, model, limit, progress):
         })
 
     result = []
+    if observations and model is None:
+        raise ValueError("Configure a model to synthesize principles from saved observations.")
+    if saved_only:
+        progress.contexts = len(analyzed)
+        progress.observations = len(observations)
+        progress.set_total(len(contexts))
     if observations:
         progress.synthesize(len(observations))
         synthesis = model_call(
@@ -248,8 +289,18 @@ def combine_observations(db, person, config, model, limit, progress):
             "host": ref.get("host") if available else None,
             "repository_id": key,
         } if key not in coverage or available else coverage[key]
-    return {"person": person, "model": model["id"], "discussion_count": count, "analysis_scope": analysis_scope,
-            "observations": observations, "principles": result, "coverage": list(coverage.values())}
+    for context in contexts:
+        record = by_source[context["source_id"]]
+        coverage[record["repository_id"]] = {
+            key: record[key] for key in ("repository", "provider", "host", "repository_id")
+        }
+    return {
+        "person": person, "model": model["id"] if model else None,
+        "discussion_count": len(analyzed), "analysis_scope": analysis_scope,
+        "analysis_progress": {"completed": len(complete), "total": len(contexts),
+                              "observations": len(observations)},
+        "observations": observations, "principles": result, "coverage": list(coverage.values()),
+    }
 
 
 def refresh_reports(db, person, config, model, output, skills=False, *, avatar=None,

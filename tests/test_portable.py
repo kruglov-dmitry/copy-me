@@ -163,6 +163,27 @@ class PortableWorkflow(unittest.TestCase):
             self.assertFalse((directory / "out/skills/engineering-procedure-8/SKILL.md").exists())
             self.assertIn("## Removed", (directory / "out/changelog.md").read_text())
 
+            # Simulate an interrupted refresh from before observations were checkpointed.
+            with sqlite3.connect(directory / "evidence.sqlite3") as db:
+                db.execute("DELETE FROM observations")
+                db.execute("DELETE FROM analyzed_contexts")
+                responses = db.execute("SELECT fingerprint, payload FROM model_cache").fetchall()
+                completed = next(fingerprint for fingerprint, payload in responses
+                                 if any("Revised" in item["text"]
+                                        for item in json.loads(payload).get("observations", [])))
+                db.execute("DELETE FROM model_cache WHERE fingerprint != ?", (completed,))
+            previous_calls = calls("github")
+            execute("github", "dashboard", "--folder", "preview", "--person-id", "engineer",
+                    "--no-photo-prompt")
+            preview = (directory / "preview/index.html").read_text()
+            self.assertIn('value="1" max="2"', preview)
+            self.assertIn("1 / 2 PR contexts analyzed · 1 pending · 2 repositories · 1 observation", preview)
+            self.assertTrue((directory / "preview/principles/principle-1.html").is_file())
+            self.assertEqual(calls("github"), [*previous_calls, "synthesis"])
+            with sqlite3.connect(directory / "evidence.sqlite3") as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM analyzed_contexts").fetchone()[0], 1)
+                self.assertEqual(db.execute("SELECT count(*) FROM observations").fetchone()[0], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

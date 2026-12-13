@@ -30,7 +30,11 @@ Include an optional procedure array of strings for a repeatable, evidence-backed
 agent procedure. Omit it when a skill would add no value."""
 
 
-def model_call(database, model, prompt, evidence, validate, *, on_request=None):
+class ModelCacheMiss(Exception):
+    """A cache-only request has no completed response."""
+
+
+def model_call(database, model, prompt, evidence, validate, *, on_request=None, cache_only=False):
     request = json.dumps({
         "model": model["id"], "instructions": prompt, "evidence": evidence
     }, ensure_ascii=False)
@@ -49,6 +53,8 @@ def model_call(database, model, prompt, evidence, validate, *, on_request=None):
             on_request(True)
         return result
 
+    if cache_only:
+        raise ModelCacheMiss
     if model.get("authorized_for_repository_data") is not True:
         raise ValueError("Authorize the configured model for repository data before analysis.")
     if on_request:
