@@ -2,6 +2,7 @@
 
 from contextlib import closing
 from pathlib import Path
+import os
 import tempfile
 
 from engineering_preferences import annotation_store as store, records
@@ -13,9 +14,16 @@ with tempfile.TemporaryDirectory() as work:
     changes = []
     with closing(connect(database)) as db:
         with db:
-            for number in range(1, 4):
-                change = records.change_record("github", "github.com", "fixture/app", 3, {
-                    "pull": {"number": number, "title": f"Review example {number}", "user": {"login": "engineer"}},
+            landing = os.environ.get("P0_LANDING_FIXTURE")
+            titles = ("Keep retry decisions in one place", "Record failures before retrying",
+                      "Validate configuration at startup", "Preserve the previous response format",
+                      "Add tests around a flaky dependency", "Separate parsing from validation")
+            for number in range(1, 37 if landing else 4):
+                repo = f"fixture/{('api-gateway', 'event-worker', 'policy-engine')[number % 3]}" if landing else "fixture/app"
+                title = titles[number % len(titles)] if landing else f"Review example {number}"
+                change = records.change_record("github", "github.com", repo, 3, {
+                    "pull": {"number": number, "title": title, "user": {"login": "engineer"},
+                             "updated_at": f"2026-12-{1 + number % 28:02d}T12:00:00Z"},
                     "inline": [
                         {"id": 8, "body": "Explain the retry policy.\n\n" * 36, "user": {"login": "engineer"},
                          "path": "retry.py", "line": 2},

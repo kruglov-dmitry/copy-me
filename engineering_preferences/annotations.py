@@ -49,50 +49,169 @@ def plan_population(plan, selection):
     return {change: plan["targets"][change] for change in selection}
 
 
-def index_page(db, person, configuration, filters, boundary, token, selection=None, plan=None):
-    registry = {entry["key"]: entry["label"] for entry in store.categories(db) if not entry["merged_into"]}
-    results = list(islice(workspace.browse(db, person, configuration, filters, boundary=boundary,
-                                          selection=selection, population=plan_population(plan, selection)), PAGE_SIZE + 1))
-    items = []
-    for change, target, label, kind, status, attribution in results[:PAGE_SIZE]:
-        link = workspace.location(change, target)
-        review_status = "" if plan else f' · {text(workspace.STATUSES.get(status, status))}'
-        items.append(f'<li><a href="{text(link)}">{text(label)}</a>'
-                     f'<small>{text(workspace.KINDS.get(kind, kind))}{review_status}'
-                     f' · {text(attribution)}</small></li>')
-    entries = f'<ul class="annotation-results">{"".join(items)}</ul>' if items else "<p>No matching changes or evidence.</p>"
-    following = ""
-    if len(results) > PAGE_SIZE:
-        after = urlencode({"after": ":".join(results[PAGE_SIZE - 1][:2])})
-        following = f'<p><a href="/?{text(after)}">Next page</a> · <a href="/">First page</a></p>'
-    last = db.execute("SELECT change_id,target_id FROM annotation_workspace WHERE person=?", (person,)).fetchone()
-    resume = (
-        f' · <a href="{text(workspace.location(*last))}">Resume review</a>'
-        if last and all(last) and (not plan or last[1] in plan["targets"].get(last[0], {}))
-        and (selection is None or last[0] in selection) else ""
-    )
-    suggestions_link = (' · <a href="/suggestions">Review machine suggestions</a>' if selection is None else "")
-    counts = f'<p>{text(workspace.stats(db, person))}</p>' if not plan else ""
+def landing_location(**params):
+    return "/" + ("?" + urlencode(params) if params else "")
+
+
+def page_cursor(value):
+    parts = value.split(":")
+    return tuple(parts) if len(parts) == 2 and all(store.DIGEST.fullmatch(part) for part in parts) else None
+
+
+def landing_url(filters):
+    return landing_location(**filters.get("page", {}))
+
+
+def landing_overview(db, person, plan, selection):
+    def metric(label, count, total=None):
+        value = f"{count:,}" if total is None else f"{count:,} / {total:,}"
+        bar = (f'<progress aria-label="{label}" value="{count}" max="{total}"></progress>' if total else "")
+        return f'<div class="landing-metric"><dt>{label}</dt><dd>{value}{bar}</dd></div>'
+
+    breakdown = ""
     if plan:
         membership = plan_population(plan, selection)
-        reviewed = 0
-        for change in selection:
-            for target, review in store.change_reviews(db, person, change).items():
-                snapshot = membership[change].get(target)
-                if snapshot and review["fingerprint"] == snapshot["fingerprint"] and review["status"] in {"complete", "irrelevant"}:
-                    reviewed += 1
-        counts = f"<p>{reviewed} frozen targets have a saved completion or irrelevance decision.</p>"
-    split_label = (f'<p>Evaluation review · {len(selection)} changes · {sum(len(plan["targets"][key]) for key in selection)} frozen targets</p>'
-                   if plan else "")
-    scope_control = (f'<input type="hidden" name="scope" value="{text(plan["scope"])}">' if plan else
-                     f'<label>Scope {workspace.select("scope", {"profile": "Target profile", "all": "All collected evidence"}, filters.get("scope"))}</label>')
-    judgment_filters = "" if plan else (
-        f'<label>Review status {workspace.select("status", workspace.STATUSES, filters.get("status"), placeholder="All review states")}</label>'
-        f'<label>Confirmed category {workspace.select("category", registry, filters.get("category"), placeholder="All categories")}</label>'
+        total = sum(map(len, membership.values()))
+        reviewed = sum(
+            review["fingerprint"] == membership[change][target]["fingerprint"]
+            and review["status"] in {"complete", "irrelevant"}
+            for change in selection for target, review in store.change_reviews(db, person, change).items()
+            if target in membership[change]
+        )
+        metrics = metric("Frozen changes", len(selection)) + metric("Evidence targets reviewed", reviewed, total)
+    else:
+        stats = workspace.stats(db, person)
+        completed, irrelevant, partial = (stats.get(key, 0) for key in ("complete", "irrelevant", "partial"))
+        metrics = (metric("Change inspections", stats["inspections"], stats["changes"])
+                   + metric("Evidence targets reviewed", completed + irrelevant))
+        breakdown = (f'<p>Completed <strong>{completed:,}</strong> · Irrelevant <strong>{irrelevant:,}</strong>'
+                     f' · Partial <strong>{partial:,}</strong></p>')
+    return f'<section class="landing-overview" aria-label="Review coverage"><dl>{metrics}</dl>{breakdown}</section>'
+
+
+def landing_filters(filters, registry, plan):
+    fields = {"q": filters.get("q", ""), "kind": filters.get("kind", ""), "status": filters.get("status", ""),
+              "scope": filters.get("scope", "profile"), "category": filters.get("category", ""), "sort": filters.get("sort", "")}
+    names = {"q": fields["q"], "status": workspace.STATUSES.get(fields["status"]),
+             "scope": "All collected evidence" if fields["scope"] == "all" else None,
+             "category": registry.get(fields["category"]), "sort": workspace.SORTS.get(fields["sort"]) if fields["sort"] else None}
+    chips = []
+    for key, label in names.items():
+        if label:
+            link = landing_location(filter=1, **{**fields, key: ""})
+            chips.append(f'<a href="{text(link)}" aria-label="Remove filter {text(label)}">{text(label)} ×</a>')
+    advanced = (
+        '<details class="landing-advanced"><summary>More filters</summary><div>'
+        f'<label>Scope {workspace.select("scope", {"profile": "Target profile", "all": "All collected evidence"}, fields["scope"])}</label>'
+        f'<label>Confirmed category {workspace.select("category", registry, fields["category"], placeholder="All categories")}</label>'
+        '</div></details>' if not plan else f'<input type="hidden" name="scope" value="{text(plan["scope"])}">'
     )
-    review_links = "" if plan else (
-        ' · <a href="/?filter=1&amp;scope=profile&amp;status=rereview">Needs re-review</a>'
-        ' · <a href="/?filter=1&amp;scope=profile&amp;status=conflict">Category conflicts</a>'
+    controls = "" if plan else (
+        f'<label>Evidence type {workspace.select("kind", workspace.KINDS, fields["kind"], placeholder="All types")}</label>'
+        f'<label>Review status {workspace.select("status", workspace.STATUSES, fields["status"], placeholder="All statuses")}</label>'
+        f'<label>Sort {workspace.select("sort", workspace.SORTS, fields["sort"])}</label>'
+    )
+    return (
+        '<form class="annotation-form landing-filters" action="/" method="get"><input type="hidden" name="filter" value="1">'
+        f'<label class="landing-search">Search <input name="q" type="search" value="{text(fields["q"])}" '
+        f'placeholder="Search discussions and diffs"></label>{controls}{advanced}<button>Apply</button></form>'
+        + (f'<nav class="landing-chips" aria-label="Active filters">{"".join(chips)}</nav>' if chips else "")
+    )
+
+
+def landing_rows(results, metadata, plan, *, changes_only=False):
+    if not results:
+        return "<p>No matching changes or evidence.</p>"
+    items = []
+    for change, target, label, kind, status, _ in results:
+        row = metadata.get(change)
+        if row:
+            title = text(row["title"])
+            identity = (f'<details class="landing-repository"><summary>{text(row["repo"].rsplit("/", 1)[-1])} · '
+                        f'{text(row["number"])}</summary><span>{text(row["path"])}</span></details>')
+            role = "Authored" if row["authored"] else "Committed" if row["commits"] else ""
+            comments = row["comments"]
+            participation = " · ".join(filter(None, (role, f"{comments} comment{'s' if comments != 1 else ''}" if comments else "")))
+        else:
+            title, identity, participation = text(label.split(" · ")[-1]), "", ""
+        evidence = {"thread": "Thread", "comment": "Comment", "file": "File", "hunk": "Hunk"}.get(kind)
+        if evidence and row:
+            evidence = f'{evidence} {row["positions"][target]}'
+        else:
+            evidence = evidence or ("Change" if kind == "change" else kind)
+        state = text(workspace.STATUSES.get(status, status))
+        progress = (f'{row["reviewed"]} / {row["eligible"]}' if row and row["eligible"] else "—")
+        judgments = f'<td>{state}</td><td>{progress}</td>' if not plan else ""
+        evidence_cell = "" if changes_only else f'<td>{text(evidence)}</td>'
+        items.append(
+            f'<tr><td><a class="landing-title" href="{text(workspace.location(change, target))}">{title}</a>{identity}</td>'
+            f'{evidence_cell}<td>{text(participation or "—")}</td>{judgments}<td aria-hidden="true">›</td></tr>'
+        )
+    headings = '<th scope="col">Status</th><th scope="col">Change progress</th>' if not plan else ""
+    evidence_heading = "" if changes_only else '<th scope="col">Evidence</th>'
+    return (f'<table class="landing-results"><thead><tr><th scope="col">Change</th>{evidence_heading}'
+            f'<th scope="col">Target contributions</th>{headings}<td></td></tr></thead><tbody>{"".join(items)}</tbody></table>')
+
+
+def index_page(db, person, configuration, filters, boundary, token, selection=None, plan=None, *,
+               reverse=False, coverage=False, position_key=None):
+    population = plan_population(plan, selection)
+    registry = ({entry["key"]: entry["label"] for entry in store.categories(db) if not entry["merged_into"]}
+                if not plan else {})
+    metadata = {}
+    results = [] if coverage else list(islice(
+        workspace.browse(db, person, configuration, filters, boundary=boundary, reverse=reverse,
+                         selection=selection, population=population, row_details=metadata), PAGE_SIZE + 1))
+    visible = results[:PAGE_SIZE]
+    if reverse:
+        visible.reverse()
+    links = []
+    if visible:
+        if (reverse and len(results) > PAGE_SIZE) or (boundary and not reverse):
+            links.append(f'<a rel="prev" href="{text(landing_location(before=":".join(visible[0][:2])))}">Previous page</a>')
+        if (not reverse and len(results) > PAGE_SIZE) or (reverse and boundary):
+            links.append(f'<a rel="next" href="{text(landing_location(after=":".join(visible[-1][:2])))}">Next page</a>')
+    if boundary:
+        links.insert(0, '<a href="/">First page</a>')
+    pagination = f'<nav class="landing-pagination" aria-label="Evidence pages">{"".join(links)}</nav>' if links else ""
+    last = db.execute("SELECT change_id,target_id FROM annotation_workspace WHERE person=?", (position_key or person,)).fetchone()
+    resume = False
+    if last and all(last) and not any(filters.get(key) for key in ("q", "status", "category")):
+        if population is not None:
+            resume = last[1] in population.get(last[0], {})
+        else:
+            identities = saved_identities(db, person, configuration) if configuration is not None else None
+            resume = workspace.can_label(db, *last, identities=identities)
+    start = visible[0][:2] if visible else None
+    if coverage or boundary:
+        first = next(workspace.browse(db, person, configuration, filters, selection=selection, population=population), None)
+        start = first[:2] if first else None
+    primary = (f'<a class="landing-primary" href="{text(workspace.location(*(last if resume else start)))}">'
+               f'{"Resume review" if resume else "Start review"}</a>' if resume or start else "")
+    queues = {"unreviewed": ("Unreviewed", "thread"), "rereview": ("Needs re-review", ""),
+              "conflict": ("Category conflicts", "")}
+    active_queue = filters.get("status") if not coverage and not plan else None
+    routine_nav = ""
+    if not plan:
+        queue_links = []
+        for key, (label, kind) in queues.items():
+            active = ' aria-current="page"' if key == active_queue else ""
+            link = text(landing_location(filter=1, scope="profile", kind=kind, status=key))
+            exact = (active and not boundary and len(results) <= PAGE_SIZE and not filters.get("q")
+                     and not filters.get("category") and filters.get("scope") == "profile" and filters.get("kind") == kind)
+            count = f'<span class="landing-queue-count">{len(results):,}</span>' if exact else ""
+            queue_links.append(f'<a href="{link}"{active}>{label}{count}</a>')
+        routine_nav = ('<details open><summary>Review queues</summary>' + "".join(queue_links)
+                       + '<a href="/suggestions">Machine suggestions</a></details>')
+    sidebar = (
+        f'<details class="landing-sidebar" data-landing-sidebar data-token="{token}"'
+        + (' open' if review_layout(db, person)["app-sidebar"] == "on" else '') + '>'
+        '<summary title="Toggle application navigation">Menu</summary>'
+        f'<nav aria-label="Application"><a href="{text(landing_url(filters))}"'
+        + ('' if coverage or active_queue in queues else ' aria-current="page"') + '>Evidence</a>'
+        f'{routine_nav}<a href="/categories">{"Frozen categories" if plan else "Categories"}</a>'
+        f'<a href="/?view=coverage"{" aria-current=page" if coverage else ""}>Coverage</a></nav>'
+        '<p data-landing-message role="status"></p></details>'
     )
     unavailable = 0
     if filters.get("status") == "rereview":
@@ -101,19 +220,18 @@ def index_page(db, person, configuration, filters, boundary, token, selection=No
             UNION SELECT change_id,target_id FROM evidence_reviews WHERE person=?
         ) refs LEFT JOIN changes c ON c.id=refs.change_id WHERE c.id IS NULL""", (person, person)).fetchone()[0]
     missing = f'<p>{unavailable} reviewed targets belong to changes unavailable in this database.</p>' if unavailable else ""
+    listing = "" if coverage else (
+        landing_filters(filters, registry, plan) + missing
+        + landing_rows(visible, metadata, plan, changes_only=filters.get("kind") == "change") + pagination
+    )
+    undo = (f'<form class="annotation-form" action="/review/undo" method="post"><input type="hidden" name="token" value="{token}">'
+            '<button>Undo last review action</button></form>') if not coverage else ""
     return workspace_page(
-        "Collected evidence", f'<p class="breadcrumb">Profile · {text(person)}</p>',
-        f'<p><a href="/categories">{"Frozen category definitions" if plan else "Manage categories"}</a>'
-        f'{suggestions_link}{review_links}'
-        f'{resume}</p>{split_label}{counts}'
-        '<form class="annotation-form" action="/" method="get"><input type="hidden" name="filter" value="1">'
-        f'<label>Search discussions and diffs <input name="q" value="{text(filters.get("q"))}"></label>'
-        f'{scope_control}'
-        f'<label>Evidence type {workspace.select("kind", workspace.KINDS, filters.get("kind"), placeholder="All types")}</label>'
-        f'{judgment_filters}'
-        f'<button>Apply filters</button></form>{missing}{entries}{following}'
-        f'<form class="annotation-form" action="/review/undo" method="post"><input type="hidden" name="token" value="{token}">'
-        '<button>Undo last review action</button></form>',
+        "Review coverage" if coverage else "Collected evidence", "",
+        '<script src="/assets/annotation.js" defer></script>'
+        f'<div class="evidence-landing">{sidebar}<section class="landing-content" aria-label="Evidence workspace">'
+        f'<div class="landing-heading"><p>{"Held-out review" if plan else "Profile"} · {text(person)}</p>{primary}</div>'
+        f'{landing_overview(db, person, plan, selection)}{listing}{undo}</section></div>',
     )
 
 
@@ -151,7 +269,7 @@ def update_category_pin(db, person, category, pinned):
     return pins
 
 
-REVIEW_LAYOUT_DEFAULTS = {"queue-wide": "on", "queue-narrow": "off", "queue-width": "224", "hints": "on"}
+REVIEW_LAYOUT_DEFAULTS = {"queue-wide": "on", "queue-narrow": "off", "queue-width": "224", "hints": "on", "app-sidebar": "on"}
 
 
 def review_layout(db, person):
@@ -498,6 +616,7 @@ def detail_page(db, person, change_id, change, token, *, configuration=None, foc
     upcoming = f'<ol aria-label="Upcoming evidence">{queue_items}</ol>' if queue_items else ""
     position = next((index + 1 for index, key in enumerate(targets) if key == focused), 1)
     pane = form(targets[focused], pane=True)
+    back_to_evidence = text(landing_url(filters))
     workspace_body = (
         f'<div class="review-workspace" data-review-target="{focused}" '
         f'data-review-layout="{text(json.dumps(review_layout(db, person)))}">'
@@ -506,7 +625,7 @@ def detail_page(db, person, change_id, change, token, *, configuration=None, foc
         '<button type="button" data-shortcut-help aria-label="Keyboard help" title="Keyboard help">?</button></div>'
         '<aside id="review-queue" class="review-queue" aria-label="Review queue">'
         '<label class="queue-size">Queue width <input data-queue-size type="range" min="144" max="360" value="224"></label>'
-        '<div class="review-queue-content" tabindex="0"><p><a href="/">Browse and filter queue</a></p>'
+        f'<div class="review-queue-content" tabindex="0"><p><a href="{back_to_evidence}">Browse and filter queue</a></p>'
         f'{nav}{upcoming}</div></aside>'
         f'<section class="review-evidence" aria-label="Evidence" tabindex="0">{evidence_body}</section>'
         '<aside class="review-annotation" aria-label="Annotation">'
@@ -536,7 +655,7 @@ def detail_page(db, person, change_id, change, token, *, configuration=None, foc
     )
     return workspace_page(
         f'{kind} #{number} · {pull.get("title") or "Untitled change"}',
-        f'<p class="breadcrumb"><a href="/">Collected evidence</a> · {text(host)}/{text(repository)}</p>',
+        f'<p class="breadcrumb"><a href="{back_to_evidence}">Collected evidence</a> · {text(host)}/{text(repository)}</p>',
         '<script src="/assets/annotation.js" defer></script>'
         '<dialog data-draft-guard><p>Save your changes before leaving this evidence?</p>'
         '<form method="dialog"><button value="save">Save</button><button value="discard">Discard</button>'
@@ -544,7 +663,7 @@ def detail_page(db, person, change_id, change, token, *, configuration=None, foc
     )
 
 
-def categories_page(db, selected, token, *, show_matches=True):
+def categories_page(db, selected, token, *, show_matches=True, back="/"):
     registry = {entry["key"]: entry for entry in store.categories(db)}
     entry = registry.get(selected, {})
     items = "".join(
@@ -580,7 +699,7 @@ def categories_page(db, selected, token, *, show_matches=True):
         if show_matches and entry and not entry["archived"] else ""
     )
     return workspace_page(
-        "Category registry", '<p class="breadcrumb"><a href="/">Collected evidence</a></p>',
+        "Category registry", f'<p class="breadcrumb"><a href="{text(back)}">Collected evidence</a></p>',
         f'<p><a href="/categories">New category</a></p><ul>{items}</ul>'
         f'<h2>{text(entry.get("label") or "New category")}</h2>{matching}'
         f'<form class="annotation-form" action="/categories" method="post">{hidden}'
@@ -595,6 +714,7 @@ def categories_page(db, selected, token, *, show_matches=True):
 
 def create_server(database, person, *, encoder=None, configuration=None, selection=None, plan=None):
     token = token_urlsafe(32)
+    position_key = f'{person}:plan:{plan["checksum"]}' if plan else person
 
     class EvidenceHandler(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -634,8 +754,12 @@ def create_server(database, person, *, encoder=None, configuration=None, selecti
                 params = parse_qs(route.query)
                 if "q" in params and "filter" not in params:
                     params["filter"] = ["1"]
-                cursor = params.get("after", [""])[0].split(":")
-                boundary = tuple(cursor) if len(cursor) == 2 and all(store.DIGEST.fullmatch(part) for part in cursor) else None
+                reverse = "before" in params
+                cursor_key = "before" if reverse else "after"
+                raw_cursor = params.get(cursor_key, [""])[0]
+                boundary = page_cursor(raw_cursor)
+                reverse = reverse and boundary is not None
+                coverage = params.get("view") == ["coverage"]
                 with closing(sqlite3.connect(database)) as db:
                     if plan:
                         from .semantic_evaluation import validate_plan
@@ -645,10 +769,14 @@ def create_server(database, person, *, encoder=None, configuration=None, selecti
                         except ValueError as error:
                             self.html(409, workspace_page("Evaluation evidence unavailable", "", f"<p>{text(error)}</p>"))
                             return
-                    filters = workspace.filters_for(db, person, params)
+                    filters = workspace.filters_for(db, position_key, params)
                     if plan:
-                        filters = {**filters, "status": "", "category": "", "kind": ""}
-                    document = index_page(db, person, configuration, filters, boundary, token, selection, plan)
+                        filters = {**filters, "status": "", "category": "", "kind": "", "sort": "", "scope": plan["scope"]}
+                    if not coverage:
+                        filters = {**filters, "page": {cursor_key: raw_cursor} if boundary else {}}
+                        workspace.remember(db, position_key, filters)
+                    document = index_page(db, person, configuration, filters, boundary, token, selection, plan,
+                                          reverse=reverse, coverage=coverage, position_key=position_key)
                 self.html(200, document)
                 return
             if route.path in ASSET_FILES:
@@ -658,13 +786,14 @@ def create_server(database, person, *, encoder=None, configuration=None, selecti
             if route.path == "/categories":
                 selected = parse_qs(route.query).get("key", [""])[0]
                 with closing(sqlite3.connect(database)) as db:
+                    back = landing_url(workspace.filters_for(db, position_key, {}))
                     if plan:
                         entries = "".join(f'<li>{text(item["label"])} · {text(item["description"])}</li>'
                                           for item in sorted(plan["registry"].values(), key=lambda item: (item["label"].casefold(), item["key"]))
                                           if not item["archived"])
-                        document = workspace_page("Frozen category definitions", '<a href="/">Review queue</a>', f"<ul>{entries}</ul>")
+                        document = workspace_page("Frozen category definitions", f'<a href="{text(back)}">Review queue</a>', f"<ul>{entries}</ul>")
                     else:
-                        document = categories_page(db, selected, token)
+                        document = categories_page(db, selected, token, back=back)
                 self.html(200, document)
                 return
             if route.path in {"/suggestions", "/suggestions/similar", "/categories/matches"}:
@@ -674,6 +803,7 @@ def create_server(database, person, *, encoder=None, configuration=None, selecti
                 params = parse_qs(route.query)
                 try:
                     with closing(sqlite3.connect(database)) as db:
+                        back = landing_url(workspace.filters_for(db, position_key, {}))
                         if route.path == "/suggestions":
                             raw_offset = params.get("offset", ["0"])[0]
                             offset = int(raw_offset) if re.fullmatch(r"[0-9]{1,9}", raw_offset) else 0
@@ -706,7 +836,7 @@ def create_server(database, person, *, encoder=None, configuration=None, selecti
                             title = f'Matching evidence · {category["label"]}'
                 except (OSError, ValueError) as error:
                     document, title = f'<p>{text(error)}</p>', "Semantic index unavailable"
-                self.html(200, workspace_page(title, '<p class="breadcrumb"><a href="/">Collected evidence</a></p>',
+                self.html(200, workspace_page(title, f'<p class="breadcrumb"><a href="{text(back)}">Collected evidence</a></p>',
                                               document))
                 return
             match = re.fullmatch(r"/changes/([0-9a-f]{64})", route.path)
@@ -722,11 +852,11 @@ def create_server(database, person, *, encoder=None, configuration=None, selecti
                     change = get_change(db, match[1])
                     params = parse_qs(route.query)
                     focus = params.get("focus", [""])[0]
-                    filters = workspace.filters_for(db, person, {})
+                    filters = workspace.filters_for(db, position_key, {})
                     if plan:
-                        filters = {**filters, "status": "", "category": "", "kind": ""}
+                        filters = {**filters, "status": "", "category": "", "kind": "", "sort": "", "scope": plan["scope"]}
                     if change and store.DIGEST.fullmatch(focus):
-                        workspace.remember(db, person, filters, match[1], focus)
+                        workspace.remember(db, position_key, filters, match[1], focus)
                     document = detail_page(db, person, match[1], change, token, configuration=configuration,
                                            focus=focus, filters=filters, selection=selection, plan=plan,
                                            full_view=params.get("view") == ["full"]) if change else None
@@ -846,9 +976,9 @@ def create_server(database, person, *, encoder=None, configuration=None, selecti
                                 expected_revision=data.get("revision"), request_id=data.get("request_id"),
                                 exhaustive=plan["taxonomy"] if data.get("exhaustive") else None, **metadata,
                             )
-                        filters = workspace.filters_for(db, person, {})
+                        filters = workspace.filters_for(db, position_key, {})
                         if plan:
-                            filters = {**filters, "status": "", "category": "", "kind": ""}
+                            filters = {**filters, "status": "", "category": "", "kind": "", "sort": "", "scope": plan["scope"]}
                         next_item = None
                         if move in {"skip", "irrelevant"} or data.get("decision") == "continue":
                             next_item = workspace.next_target(db, person, configuration, filters, match[1], target,

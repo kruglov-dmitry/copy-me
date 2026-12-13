@@ -75,6 +75,21 @@ The images are conceptual desktop layouts using synthetic examples; they are not
 - [Category detail](wireframes/08-category-detail.png) · [SVG](wireframes/08-category-detail.svg)
 - [Engineering profile](wireframes/09-profile.png) · [SVG](wireframes/09-profile.svg)
 
+## Collected Evidence landing page
+
+The landing page uses the existing review queues, category registry, recorded
+reviews, and inspection records. Coverage shows the inspection count against
+collected changes. Routine target decisions are shown as recorded counts, with
+current per-change progress in the results table. Frozen plans show progress
+against their exact target population and keep their original ordering.
+
+Run `P0_LANDING=after node tests/p0_browser.mjs` to verify the landing page.
+Chrome showed 12 fully visible evidence rows at 1440 × 900. The regression also
+checks 1280 × 800 and 1920 × 1080, the primary review link, repository disclosure,
+sorting, filters, pagination, coverage navigation, and the persisted menu.
+Both screenshots use the same synthetic collection.
+[Before](screenshots/evidence-landing-before.png) · [After](screenshots/evidence-landing-after.png)
+
 ## Baseline references
 
 - [README — annotation, suggestions, frozen evaluation, local dashboard, CLI](https://github.com/kruglov-dmitry/copy-me/blob/main/README.md).

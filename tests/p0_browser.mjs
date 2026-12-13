@@ -9,7 +9,8 @@ import {setTimeout as delay} from "node:timers/promises";
 
 const work = await mkdtemp(join(tmpdir(), "copy-me-p0-chrome-"));
 const fixture = spawn(process.env.PYTHON || ".venv/bin/python", [fileURLToPath(new URL("./p0_browser_fixture.py", import.meta.url))],
-  {env: {...process.env, PYTHONPATH: process.cwd()}, stdio: ["ignore", "pipe", "inherit"]});
+  {env: {...process.env, PYTHONPATH: process.cwd(), ...(process.env.P0_LANDING ? {P0_LANDING_FIXTURE:"1"} : {})},
+   stdio: ["ignore", "pipe", "inherit"]});
 const chrome = spawn(process.env.CHROME_BIN || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   ["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
    "--disable-background-networking", "--disable-component-update", "--remote-debugging-port=0", "--user-data-dir=" + work, "about:blank"],
@@ -52,7 +53,7 @@ try {
     socket.send(JSON.stringify({id, method, params}));
   });
   const js = async (expression) => {
-    const {result, exceptionDetails} = await cdp("Runtime.evaluate", {expression, returnByValue: true});
+    const {result, exceptionDetails} = await cdp("Runtime.evaluate", {expression, returnByValue: true, awaitPromise: true});
     assert(!exceptionDetails, result.description);
     return result.value;
   };
@@ -64,6 +65,103 @@ try {
     assert.fail("Timed out: " + expression);
   };
   await cdp("Runtime.enable");
+  if (process.env.P0_LANDING) {
+    const root = new URL("/",url).href;
+    await cdp("Page.navigate", {url:root});
+    await wait("document.querySelector('.landing-primary') && document.fonts.status === 'loaded'");
+    for (const [width, height] of [[1280,800],[1440,900],[1920,1080]]) {
+      await cdp("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor:1, mobile:false});
+      const {rows, overflow, action} = await js(`(() => {
+        const primary = document.querySelector(".landing-primary");
+        const bounds = primary.getBoundingClientRect();
+        return {
+          rows: [...document.querySelectorAll(".landing-results tbody tr")].filter(
+            (row) => row.getBoundingClientRect().bottom <= innerHeight).length,
+          overflow: document.documentElement.scrollWidth > innerWidth + 1,
+          action: primary.contains(document.elementFromPoint(bounds.left + bounds.width/2, bounds.top + bounds.height/2)),
+        };
+      })()`);
+      assert(!overflow && action, JSON.stringify({width, rows, overflow, action}));
+      if (width === 1440) {
+        assert(rows >= 8, "visible evidence rows: " + rows);
+        console.log(rows + " fully visible evidence rows at 1440×900");
+        if (process.env.P0_SCREENSHOT) {
+          const image = await cdp("Page.captureScreenshot");
+          await writeFile(process.env.P0_SCREENSHOT, Buffer.from(image.data,"base64"));
+        }
+      }
+    }
+    assert(!await js("document.querySelector('.landing-results').innerText.includes('github.com/')"));
+    await js("document.querySelector('.landing-repository summary').click()");
+    assert(await js("document.querySelector('.landing-results').innerText.includes('github.com/fixture/')"));
+    await js("document.querySelector('.landing-repository summary').click()");
+    assert.equal(await js("document.querySelector('.landing-primary').textContent"), "Start review");
+    await js("document.querySelector('.landing-primary').click()");
+    await wait("document.querySelector('[data-review-target]')");
+    await js("document.querySelector('.breadcrumb a').click()");
+    await wait("document.querySelector('.landing-primary')?.textContent === 'Resume review'");
+    await js(`(() => {
+      const form = document.querySelector(".landing-filters");
+      form.elements.q.value = "retry";
+      form.elements.status.value = "unreviewed";
+      form.elements.sort.value = "recent";
+      form.requestSubmit();
+    })()`);
+    await wait("new URL(location.href).searchParams.get('sort') === 'recent' && document.querySelector('.landing-results tbody tr')");
+    assert(await js("document.querySelector('.landing-results tbody tr').innerText.includes('PR #27')"));
+    await js("document.querySelector('[rel=next]').click()");
+    await wait("new URL(location.href).searchParams.has('after') && document.querySelector('.landing-results tbody tr')");
+    assert.equal(await js("document.querySelectorAll('.landing-results tbody tr').length"), 6);
+    const secondPage = await js("location.search");
+    const sidebarSaved = js(`new Promise((resolve) => {
+      const fetchLayout = window.fetch;
+      window.fetch = (...args) => fetchLayout(...args).then((response) => {
+        if (args[0] === "/review/layout") resolve(response.ok);
+        return response;
+      });
+      document.querySelector("[data-landing-sidebar] > summary").click();
+    })`);
+    assert(await sidebarSaved);
+    const rowCell = await js(`(() => {
+      const {top, left, height, width} = document.querySelector(".landing-results tbody td:last-child").getBoundingClientRect();
+      return {x:left + width/2, y:top + height/2};
+    })()`);
+    await cdp("Input.dispatchMouseEvent", {type:"mousePressed", button:"left", clickCount:1, ...rowCell});
+    await cdp("Input.dispatchMouseEvent", {type:"mouseReleased", button:"left", clickCount:1, ...rowCell});
+    await wait("document.querySelector('[data-review-target]')");
+    await js("document.querySelector('.breadcrumb a').click()");
+    await wait("document.querySelector('.landing-results tbody tr')");
+    assert.equal(await js("location.search"), secondPage);
+    assert.equal(await js("document.querySelector('.landing-filters').elements.q.value"), "retry");
+    assert.equal(await js("document.querySelector('[data-landing-sidebar]').open"), false);
+    await js("document.querySelector('[rel=prev]').click()");
+    await wait("new URL(location.href).searchParams.has('before') && document.querySelector('.landing-results tbody tr')");
+    assert(await js("document.querySelector('.landing-results tbody tr').innerText.includes('PR #27')"));
+    await js("document.querySelector('[aria-label=\"Remove filter retry\"]').click()");
+    await wait("new URL(location.href).searchParams.get('q') === '' && document.querySelector('.landing-filters')");
+    assert.equal(await js("document.querySelector('.landing-filters').elements.status.value"), "unreviewed");
+    assert.equal(await js("document.querySelector('.landing-filters').elements.sort.value"), "recent");
+    await js(`(() => {
+      document.querySelector(".landing-advanced summary").click();
+      const form = document.querySelector(".landing-filters");
+      form.elements.scope.value = "all";
+      form.elements.sort.value = "repository";
+      form.requestSubmit();
+    })()`);
+    await wait("new URL(location.href).searchParams.get('sort') === 'repository' && document.querySelector('.landing-results')");
+    assert(await js("document.querySelector('.landing-results tbody tr').innerText.includes('api-gateway')"));
+    assert(await js("document.querySelector('[aria-label=\"Remove filter All collected evidence\"]') !== null"));
+    await js("document.querySelector('[data-landing-sidebar] > summary').click()");
+    await js("document.querySelector('a[href=\"/?view=coverage\"]').click()");
+    await wait("document.querySelector('h1')?.textContent === 'Review coverage'");
+    assert(await js("document.querySelector('.landing-overview progress').max === 36 && !document.querySelector('.landing-results')"));
+    assert.equal(await js("document.querySelectorAll('.landing-overview progress').length"), 1);
+    await cdp("Page.navigate", {url:new URL("/?filter=1&kind=change",root).href});
+    await wait("document.querySelector('.landing-filters')?.elements.kind.value === 'change'");
+    assert(!await js("[...document.querySelectorAll('.landing-results th')].some((cell) => cell.textContent === 'Evidence')"));
+    assert(!await js("document.querySelector('[aria-label=\"Remove filter Changes\"]')"));
+    console.log("Chrome passed desktop landing layout, review entry, repository disclosure, sorting, filters, pagination, and sidebar persistence.");
+  } else {
   await cdp("Page.navigate", {url});
   await wait("document.querySelector('[data-shortcut-help]') && typeof reviewWorkspace !== 'undefined'");
   const baseTarget = await js("document.querySelector('[data-review-target]').dataset.reviewTarget");
@@ -200,6 +298,7 @@ try {
     await writeFile(process.env.P0_SCREENSHOT, Buffer.from(image.data, "base64"));
   }
   console.log("Chrome passed desktop/mobile layout, panel preferences, draft guard, keyboard focus, network failure/retry, and target advance.");
+  }
 } finally {
   socket?.close();
   fixture.kill("SIGTERM");

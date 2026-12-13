@@ -140,6 +140,23 @@ document.addEventListener("click", (event) => {
 });
 
 const reviewWorkspace = document.querySelector("[data-review-target]");
+const appSidebar = document.querySelector("[data-landing-sidebar]");
+if (appSidebar) {
+  let visible = appSidebar.open;
+  appSidebar.addEventListener("toggle", async () => {
+    if (appSidebar.open === visible) return;
+    visible = appSidebar.open;
+    try {
+      const response = await fetch("/review/layout", {
+        method: "POST", keepalive: true,
+        body: new URLSearchParams({token: appSidebar.dataset.token, key: "app-sidebar", value: visible ? "on" : "off"}),
+      });
+      if (!response.ok) throw new Error();
+    } catch {
+      appSidebar.querySelector("[data-landing-message]").textContent = "Could not save your menu preference.";
+    }
+  });
+}
 if (reviewWorkspace) {
   const evidence = reviewWorkspace.querySelector(".review-evidence");
   const queue = reviewWorkspace.querySelector(".review-queue");

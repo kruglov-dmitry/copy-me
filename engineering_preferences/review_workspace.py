@@ -17,6 +17,7 @@ KINDS = {"change": "Changes", "thread": "Threads", "comment": "Comments and revi
 STATUSES = {"unreviewed": "Unreviewed", "partial": "Partial review", "complete": "Fully reviewed",
             "irrelevant": "Irrelevant", "rereview": "Needs re-review",
             "conflict": "Category conflicts", "inspected": "PR inspected", "uninspected": "PR inspection pending"}
+SORTS = {"": "Review order", "recent": "Recently updated", "repository": "Repository"}
 REACTION = re.compile(
     r"(?:\s|:[A-Za-z0-9_+-]+:|[\U0001F000-\U0001FAFF\u2600-\u27BF"
     r"\u200d\u20e3\ufe0e\ufe0f\U000E0020-\U000E007F]|[0-9#*]\ufe0f?\u20e3)*"
@@ -213,11 +214,12 @@ def filters_for(db, person, params):
     row = db.execute("SELECT filters FROM annotation_workspace WHERE person=?", (person,)).fetchone()
     filters = json.loads(row[0]) if row else {"scope": "profile", "kind": "thread"}
     if "filter" in params:
-        filters = {name: params.get(name, [""])[0] for name in ("q", "scope", "category", "status", "kind")}
+        filters = {name: params.get(name, [""])[0] for name in ("q", "scope", "category", "status", "kind", "sort")}
         filters["q"] = filters["q"][:200]
         filters["scope"] = "all" if filters["scope"] == "all" else "profile"
         filters["kind"] = filters["kind"] if filters["kind"] in KINDS else ""
         filters["status"] = filters["status"] if filters["status"] in STATUSES else ""
+        filters["sort"] = filters["sort"] if filters["sort"] in SORTS else ""
         remember(db, person, filters)
     return filters
 
@@ -252,7 +254,8 @@ def searchable_comment(record):
     return " ".join(record.get(field) or "" for field in ("path", "body", "diff_hunk"))
 
 
-def browse(db, person, configuration, filters, *, boundary=None, reverse=False, selection=None, population=None):
+def browse(db, person, configuration, filters, *, boundary=None, reverse=False, selection=None, population=None,
+           row_details=None):
     registry = {entry["key"]: entry for entry in store.categories(db)}
     category = filters.get("category")
     if category:
@@ -262,8 +265,15 @@ def browse(db, person, configuration, filters, *, boundary=None, reverse=False, 
     kind, status = filters.get("kind"), filters.get("status")
     query = filters.get("q", "").casefold().split()
     predicates, parameters = [], []
+    sort = filters.get("sort") if selection is None else ""
+    sort_column = {"recent": "coalesce(julianday(updated_at),0)", "repository": "repository"}.get(sort)
+    descending = reverse != (sort == "recent")
     if boundary:
-        predicates.append("c.id <= ?" if reverse else "c.id >= ?")
+        comparison = "<=" if descending else ">="
+        if sort_column:
+            predicates.append(f"({sort_column},c.id) {comparison} (SELECT {sort_column},id FROM changes WHERE id=?)")
+        else:
+            predicates.append(f"c.id {comparison} ?")
         parameters.append(boundary[0])
     if selection is not None:
         if not selection:
@@ -289,9 +299,10 @@ def browse(db, person, configuration, filters, *, boundary=None, reverse=False, 
                        OR EXISTS (SELECT 1 FROM evidence_reviews r WHERE r.person=? AND r.change_id=c.id))""")
         parameters.extend((person, person))
     clause = "WHERE " + " AND ".join(predicates) if predicates else ""
-    order = "DESC" if reverse else "ASC"
+    order = "DESC" if descending else "ASC"
+    order_by = f"{sort_column} {order},c.id {order}" if sort_column else f"c.id {order}"
     for change, provider, host, repo, number, serialized in db.execute(
-        f"SELECT c.id,c.provider,c.host,c.repository,c.number,c.payload FROM changes c {clause} ORDER BY c.id {order}",
+        f"SELECT c.id,c.provider,c.host,c.repository,c.number,c.payload FROM changes c {clause} ORDER BY {order_by}",
         parameters,
     ):
         payload = json.loads(serialized)
@@ -353,6 +364,27 @@ def browse(db, person, configuration, filters, *, boundary=None, reverse=False, 
                 body = f"{description}\n{searchable_source(target)}".casefold()
                 if not all(word in body for word in query):
                     continue
+            if row_details is not None and change not in row_details:
+                eligible = [item for item in targets.values()
+                            if item.kind not in {"thread", "comment"} or item.id in discussions] if population is None else []
+                reviewed = sum(
+                    state in {"complete", "irrelevant"} and not stale
+                    for state, stale in (store.review_summary(item, decisions.get(item.id, []), reviews.get(item.id))
+                                         for item in eligible)
+                )
+                comments = sum(attribution.is_target(record) and bool((record.get("body") or "").strip())
+                               for group in ("inline", "discussion", "reviews") for record in payload.get(group, []))
+                counts = {}
+                positions = {}
+                for item in targets.values():
+                    counts[item.kind] = counts.get(item.kind, 0) + 1
+                    positions[item.id] = counts[item.kind]
+                row_details[change] = {
+                    "title": payload["pull"].get("title") or "Collected change", "repo": repo,
+                    "path": f"{host}/{repo}", "number": f"{kind_label} #{number}",
+                    "authored": attribution.authored, "commits": attribution.commits,
+                    "comments": comments, "eligible": len(eligible), "reviewed": reviewed, "positions": positions,
+                }
             display_status = status if status in {"inspected", "uninspected", "conflict"} else ("rereview" if stale else state)
             yield change, target.id, description, target.kind, display_status, attribution.label(target)
 
@@ -372,10 +404,11 @@ def select(name, choices, current, *, placeholder=None):
 
 
 def stats(db, person):
-    counts = dict(db.execute("SELECT status,count(*) FROM evidence_reviews WHERE person=? GROUP BY status", (person,)))
-    inspections = db.execute("SELECT count(*) FROM evidence_inspections WHERE person=?", (person,)).fetchone()[0]
-    return (f'{inspections} PR inspections recorded · {counts.get("complete", 0)} recorded complete · {counts.get("irrelevant", 0)} marked irrelevant · '
-            f'{counts.get("partial", 0)} explicitly partial')
+    counts = dict(db.execute("""SELECT status,count(*) FROM evidence_reviews JOIN changes ON id=change_id
+                              WHERE person=? GROUP BY status""", (person,)))
+    inspections = db.execute("""SELECT count(*) FROM evidence_inspections JOIN changes ON id=change_id
+                                WHERE person=?""", (person,)).fetchone()[0]
+    return {"changes": db.execute("SELECT count(*) FROM changes").fetchone()[0], "inspections": inspections, **counts}
 
 
 def render_diff(hunk):

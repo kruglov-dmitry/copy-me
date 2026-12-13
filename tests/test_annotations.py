@@ -46,7 +46,9 @@ class EvidenceAnnotations(unittest.TestCase):
 
                         status, listing = request("GET", "/?q=team%2Fapp")
                         self.assertEqual(status, 200)
-                        self.assertIn("git.example.com/team/app · MR #7", listing)
+                        self.assertIn('class="landing-title"', listing)
+                        self.assertIn("Handle retries</a>", listing)
+                        self.assertIn("<summary>app · MR #7</summary><span>git.example.com/team/app</span>", listing)
                         self.assertIn(route, listing)
                         self.assertNotIn(route, request("GET", "/?q=unknown")[1])
 

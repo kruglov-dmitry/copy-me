@@ -55,7 +55,8 @@ class FrozenWorkspaceTests(unittest.TestCase):
             self.assertNotIn("Full change context", full)
 
     def test_blind_render_keeps_only_current_decision_and_target_population(self):
-        from engineering_preferences.annotations import detail_page, update_category_pin
+        from engineering_preferences.annotations import detail_page, index_page, update_category_pin
+        from engineering_preferences.review_workspace import browse
         from engineering_preferences.semantic import INPUT_VERSION
         from engineering_preferences.semantic_evaluation import freeze_targets, read_plan, validate_plan
         from test_stage31 import fixture
@@ -90,3 +91,18 @@ class FrozenWorkspaceTests(unittest.TestCase):
             self.assertNotIn("data-category-shortcuts", html)
             self.assertNotIn("Machine suggestions", html)
             self.assertIn(target.id, plan["targets"][key])
+            listing = index_page(db, "engineer", None, {"scope": "all"}, None, "token", selection, plan)
+            self.assertIn("Evidence targets reviewed", listing)
+            self.assertIn("Start review", listing)
+            self.assertNotIn('name="sort"', listing)
+            self.assertNotIn('name="category"', listing)
+            self.assertNotIn('name="status"', listing)
+            self.assertNotIn("Machine suggestions", listing)
+            self.assertNotIn("hidden previous-target note", listing)
+            self.assertNotIn("visible current-target note", listing)
+            self.assertNotIn(other["id"], listing)
+            population = {key: plan["targets"][key]}
+            self.assertEqual(
+                list(browse(db, "engineer", None, {"sort": "recent"}, selection=selection, population=population)),
+                list(browse(db, "engineer", None, {}, selection=selection, population=population)),
+            )
