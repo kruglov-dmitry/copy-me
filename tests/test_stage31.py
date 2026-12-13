@@ -29,6 +29,141 @@ def fixture(number=1, additions="next", line=10, *, involved=True):
 
 
 class StabilizedReviewTests(unittest.TestCase):
+    def test_pushes_require_provider_time_and_verified_non_merge_topology(self):
+        sha = "abcdef0123456789"
+        dated = "2025-01-01T11:00:00Z"
+        payload = {
+            "pull": {"head": {"ref": "feature"}},
+            "commits": [{"sha": sha, "parents": [{"sha": "previous"}]}],
+            "timeline": [{"event": "merged", "commit_id": sha, "created_at": dated},
+                         {"event": "pushed", "ref": "refs/heads/main", "commit_id": sha, "created_at": dated}],
+        }
+        self.assertEqual(workspace.observed_pushes(payload), [])
+        payload["timeline"].append({
+            "system": True, "body": "added 1 commit\n\n<ul><li>abcdef01 - revise filter</li></ul>",
+            "created_at": dated,
+        })
+        self.assertEqual([revision for _, revision in workspace.observed_pushes(payload)], [sha])
+        payload["pull"].update(state="merged", squash_commit_sha=sha)
+        self.assertEqual(workspace.observed_pushes(payload), [])
+
+    def test_profile_requires_target_authored_comment_and_keeps_human_reply_as_context(self):
+        change = fixture()
+        key = change["id"]
+        payload = change["payload"]
+        payload["discussion"] = [
+            {"id": 41, "thread_id": "bot", "body": "Complexity increased.", "user": {"login": "metrics[bot]", "type": "Bot"}},
+            {"id": 42, "thread_id": "bot", "body": "The number is expected.", "user": {"login": "reviewer"}},
+        ]
+        configured = {"github": ["engineer"]}
+        with tempfile.TemporaryDirectory() as work, closing(connect(Path(work) / "db")) as db:
+            with db:
+                records.save_change(db, change)
+            self.assertEqual(workspace.scan_review_eligibility(db, "engineer", configured)["eligible"], 1)
+            targets = {target.id: target for target in store.evidence_targets(key, payload)}
+            attribution = Attribution("github", "github.com", payload, set(records.identities(configured)))
+            context = set()
+            eligible = workspace.labelable_discussions(payload, targets, attribution=attribution, context=context)
+            self.assertIn(records.comment_id(key, "inline", 8), eligible)
+            self.assertIn(records.comment_id(key, "inline", 9), context)
+            self.assertNotIn(records.comment_id(key, "inline", 9), eligible)
+            self.assertNotIn(records.comment_id(key, "discussion", 41), eligible | context)
+            self.assertEqual(workspace.scan_review_eligibility(db, "other", {"github": ["other"]})["eligible"], 0)
+            self.assertEqual(workspace.scan_review_eligibility(db, "engineer", configured)["scanned"], 0)
+
+    def test_labeling_requires_a_substantive_reply_or_verified_later_push(self):
+        payload = fixture()["payload"]
+        original_patch = payload["files"][0]["patch"].split("@@ -30", 1)[0].replace("+next", "+earlier")
+        payload["pull"]["head"] = {"sha": "new-head"}
+        payload["inline"].append({
+            "id": 55, "body": "Use the proposed value.", "path": "retry.py", "line": 11,
+            "created_at": "2025-01-01T10:00:00Z", "original_commit_id": "old-head", "diff_hunk": original_patch,
+        })
+        payload["discussion"] = [
+            {"id": 41, "thread_id": "approval", "body": ":shipit: 👍🏽"},
+            {"id": 42, "thread_id": "discussion", "body": "Keep the retry limit."},
+            {"id": 43, "thread_id": "discussion", "body": "✅"},
+            {"id": 44, "body": "An unrelated top-level remark."},
+        ]
+        change = records.change_record("github", "github.com", "team/app", 3, payload)
+        key = change["id"]
+        code_comment = records.comment_id(key, "inline", 55)
+        standalone = records.comment_id(key, "discussion", 42)
+        response = records.comment_id(key, "inline", 9)
+
+        def eligible():
+            targets = {target.id: target for target in store.evidence_targets(key, payload)}
+            return workspace.labelable_discussions(payload, targets)
+
+        self.assertIn(response, eligible())
+        self.assertNotIn(standalone, eligible())
+        self.assertNotIn(code_comment, eligible())
+        payload["timeline"] = [
+            {"event": "head_ref_force_pushed", "commit_id": "new-head", "created_at": "2025-01-01T09:00:00Z"},
+        ]
+        self.assertNotIn(code_comment, eligible())
+        payload["timeline"][0]["created_at"] = "2025-01-01T11:00:00Z"
+        self.assertNotIn(code_comment, eligible())
+        payload["commits"] = [{"sha": "new-head", "parents": [{"sha": "old-head"}, {"sha": "other-head"}]}]
+        self.assertNotIn(code_comment, eligible())
+        payload["commits"][0]["parents"].pop()
+        payload["commits"][0]["parents"][0]["sha"] = "intermediate-head"
+        self.assertIn(code_comment, eligible())
+        payload["inline"][-1].pop("diff_hunk")
+        self.assertIn(code_comment, eligible())
+
+        with tempfile.TemporaryDirectory() as work, closing(connect(Path(work) / "db")) as db:
+            with db:
+                records.save_change(db, {**change, "payload": payload})
+            store.set_annotation(db, "engineer", key, standalone, "dry", "rejected")
+            results = list(workspace.browse(db, "engineer", None, {}))
+            self.assertNotIn(standalone, {row[1] for row in results})
+            self.assertIn(code_comment, {row[1] for row in results})
+            self.assertFalse(workspace.can_label(db, key, standalone))
+            detail = ("github", "github.com", "team/app", 1, payload)
+            page = detail_page(db, "engineer", key, detail, "token", focus=standalone)
+            self.assertNotIn("Keep the retry limit.", page)
+            self.assertNotIn(":shipit:", page)
+            self.assertIn("Code diffs", page)
+            reaction_payload = {**payload, "inline": [], "discussion": [payload["discussion"][0]]}
+            page = detail_page(db, "engineer", key, ("github", "github.com", "team/app", 1, reaction_payload), "token")
+            self.assertNotIn("Discussion threads", page)
+            self.assertNotIn("Confirm relevance", page)
+            merged = records.change_record("github", "github.com", "team/app", 3, {
+                **reaction_payload, "pull": {**payload["pull"], "number": 2, "merged": True},
+                "timeline": [{"event": "merged", "commit_id": "merge-head"}],
+            })
+            with db:
+                records.save_change(db, merged)
+            self.assertFalse(workspace.can_label(db, merged["id"], merged["id"]))
+            self.assertEqual({row[0] for row in workspace.browse(db, "engineer", None, {"kind": "change"})}, {key})
+            self.assertIsNone(workspace.next_target(db, "engineer", None, {"kind": "change"}, key, key))
+            scan = workspace.scan_review_eligibility(db, "engineer")
+            self.assertEqual((scan["scanned"], scan["eligible"], scan["ineligible"]), (2, 1, 1))
+            self.assertEqual(scan["reasons"]["no_substantive_discussion"], 1)
+            self.assertEqual((scan["changes_after"], scan["discussion_after"]), (1, 1))
+            self.assertEqual(dict(
+                (change_id, (changes_after, discussion_after))
+                for change_id, changes_after, discussion_after in db.execute(
+                    "SELECT change_id,changes_after,discussion_after FROM profile_review_eligibility WHERE person=?",
+                    ("engineer",),
+                )
+            ), {key: (1, 1), merged["id"]: (0, 0)})
+            self.assertEqual(set(db.execute(
+                "SELECT kind FROM profile_review_followups WHERE person=? AND change_id=?", ("engineer", key),
+            )), {("substantive_reply",), ("verified_non_merge_push",)})
+            self.assertEqual(workspace.scan_review_eligibility(db, "engineer")["scanned"], 0)
+            revised = {**merged, "payload": {**merged["payload"], "inline": payload["inline"][:2]}}
+            with db:
+                self.assertEqual(records.save_change(db, merged), "unchanged")
+                self.assertEqual(records.save_change(db, revised), "updated")
+            self.assertIsNone(db.execute("SELECT eligible FROM profile_review_eligibility WHERE change_id=?",
+                                         (merged["id"],)).fetchone())
+            self.assertEqual({row[0] for row in workspace.browse(db, "engineer", None, {"kind": "change"})},
+                             {key, merged["id"]})
+            rescanned = workspace.scan_review_eligibility(db, "engineer")
+            self.assertEqual((rescanned["scanned"], rescanned["eligible"], rescanned["ineligible"]), (1, 2, 0))
+
     def test_patch_targets_positions_attribution_and_bundle(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
@@ -58,7 +193,7 @@ class StabilizedReviewTests(unittest.TestCase):
                 profile = list(workspace.browse(db, "engineer", identity, {"scope": "profile", "kind": "hunk"}))
                 everything = list(workspace.browse(db, "engineer", identity, {"scope": "all", "kind": "hunk"}))
                 self.assertEqual({row[0] for row in profile}, {key})
-                self.assertEqual({row[0] for row in everything}, {key, foreign["id"]})
+                self.assertEqual({row[0] for row in everything}, {key})
                 split = list(workspace.browse(db, "engineer", identity, {"scope": "all"}, selection={foreign["id"]}))
                 self.assertEqual({row[0] for row in split}, {foreign["id"]})
                 matching = list(workspace.browse(db, "engineer", identity,

@@ -206,6 +206,26 @@ and file and hunk diffs. Target contributions are highlighted. File and hunk
 labels identify the surrounding change or discussion and make the limits of
 line authorship explicit. Review comments link to nearby hunks when the
 provider stored a current line position. Provider patches can be incomplete.
+The labeling workspace admits discussion only when a substantive comment by
+the target engineer gets a substantive human reply or is followed by a
+provider-recorded push containing a verified non-merge commit. Other authors'
+replies provide context. A push establishes the sequence of events. It may
+touch a different file. Merge events, commit author dates, emoji-only replies,
+and unrelated top-level remarks do not qualify.
+Routine labeling skips the whole PR or MR when no discussion qualifies.
+Frozen evaluation plans retain their selected PRs for reproducibility.
+
+Run `copy-me scan-review engineer` to store the routine labeling decision for
+every collected change for that profile. The SQLite flags include the identity
+fingerprint, policy version, outcome,
+reason, and qualifying thread count. Repeated scans reuse unchanged flags.
+Use `changes_after` and `discussion_after` to filter verified pushes and
+substantive replies independently. SQLite stores each flag as 0 or 1.
+The `profile_review_followups` table links each qualifying target-authored
+comment to the reply ID or pushed commit SHA and stores the observed time
+when the provider supplies one.
+When recollection changes a payload, its flag is invalidated and the workspace
+applies the rule live until the next scan.
 
 The database starts with 28 categories. Use **Manage categories** to create,
 rename, edit, archive, or merge them. A merge unifies category filtering and

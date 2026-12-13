@@ -2,7 +2,7 @@
 
 import json
 
-from . import annotation_store as store, semantic
+from . import annotation_store as store, review_workspace as workspace, semantic
 from .dashboard import text
 from .records import canonical, opaque
 
@@ -27,7 +27,7 @@ def selection(target, change, category, fingerprint, category_hash, prediction=N
     return text(canonical(fields if prediction is None else [*fields, opaque(prediction)]))
 
 
-def record_selection(db, person, selections, decision):
+def record_selection(db, person, selections, decision, *, identities=None):
     if decision not in {"confirmed", "rejected"} or not 1 <= len(selections) <= MAX_SELECTIONS:
         raise ValueError("Select one or more evidence items to review.")
     parsed = [json.loads(item) for item in selections]
@@ -53,7 +53,7 @@ def record_selection(db, person, selections, decision):
             except ValueError:
                 skipped += 1
                 continue
-            if (current.fingerprint != source_hash
+            if (current.fingerprint != source_hash or not workspace.can_label(db, change, target, identities=identities)
                     or category not in eligible_categories(db, person, change, current, full_registry, [category])):
                 skipped += 1
                 continue
@@ -210,12 +210,13 @@ def detail_suggestions(db, person, change_id, targets, token, human):
     return output
 
 
-def queue(db, person, state, offset, token, feedback="", *, identities=None):
+def queue(db, person, state, offset, token, feedback="", *, identities=None, scope_all=False):
     from .evidence_targets import Attribution
 
     state = state if state in STATES else "suggested"
     registry = {entry["key"]: entry for entry in store.categories(db)}
-    scope = "&scope=all" if identities is None else ""
+    scope_all = scope_all or identities is None
+    scope = "&scope=all" if scope_all else ""
     links = " · ".join(f'<a href="/suggestions?state={key}{text(scope)}">{text(label)}</a>'
                        for key, label in STATES.items())
     run = run_info(db, person)
@@ -233,10 +234,17 @@ def queue(db, person, state, offset, token, feedback="", *, identities=None):
             previous = change
             row = db.execute("SELECT provider,host,payload FROM changes WHERE id=?", (change,)).fetchone()
             payload = json.loads(row[2]) if row else None
-            if payload is None or (identities is not None and not Attribution(*row[:2], payload, identities).involved):
+            if payload is None:
+                targets = {}
+                continue
+            attribution = Attribution(*row[:2], payload, identities) if identities is not None else None
+            if not scope_all and not attribution.involved:
                 targets = {}
                 continue
             targets = {item.id: item for item in store.evidence_targets(change, payload)}
+            discussions = workspace.labelable_discussions(payload, targets, attribution=attribution)
+            targets = {key: item for key, item in targets.items()
+                       if discussions and (item.kind not in {"thread", "comment"} or key in discussions)}
             reviews = store.change_reviews(db, person, change)
             decisions = {}
             for entry in store.annotations_for_change(db, person, change, registry):
@@ -276,14 +284,14 @@ def queue(db, person, state, offset, token, feedback="", *, identities=None):
         '<p>Select up to 20 suggestions. Scores describe semantic similarity.</p>'
         + (form_start(token) + f'<ul>{"".join(items[:PAGE_SIZE])}</ul>'
            f'<input type="hidden" name="return_state" value="{state}">'
-           f'<input type="hidden" name="scope" value="{"all" if identities is None else "profile"}">'
+           f'<input type="hidden" name="scope" value="{"all" if scope_all else "profile"}">'
            '<button name="decision" value="confirmed">Confirm selected</button></form>'
            if items else '<p>No current items on this page.</p>')
         + f'<nav>{navigation}</nav>'
     )
 
 
-def matches_page(db, matches, token, *, category=None, person=None):
+def matches_page(db, matches, token, *, category=None, person=None, identities=None):
     labels = titles(db, {item["change"] for item in matches})
     items = []
     signature = semantic.category_signature(category) if category else None
@@ -294,6 +302,8 @@ def matches_page(db, matches, token, *, category=None, person=None):
         checkbox = ""
         if category:
             current = store.target_for(db, change, target)
+            if not workspace.can_label(db, change, target, identities=identities):
+                continue
             if eligible_categories(db, person, change, current, registry, [category["key"]]):
                 value = selection(target, change, category["key"], item["fingerprint"], signature)
                 checkbox = f'<label><input type="checkbox" name="selection" value="{value}"> Select</label> '

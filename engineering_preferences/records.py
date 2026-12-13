@@ -12,6 +12,41 @@ CREATE TABLE IF NOT EXISTS changes (
     updated_at TEXT, payload TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS changes_repository ON changes(provider, host, repository, number);
+CREATE TABLE IF NOT EXISTS profile_review_eligibility (
+    person TEXT NOT NULL, change_id TEXT NOT NULL, identity_key TEXT NOT NULL, policy_version INTEGER NOT NULL,
+    eligible INTEGER NOT NULL CHECK(eligible IN (0,1)), reason TEXT NOT NULL,
+    qualifying_threads INTEGER NOT NULL, evaluated_at TEXT NOT NULL,
+    changes_after INTEGER NOT NULL DEFAULT 0 CHECK(changes_after IN (0,1)),
+    discussion_after INTEGER NOT NULL DEFAULT 0 CHECK(discussion_after IN (0,1)),
+    PRIMARY KEY(person, change_id)
+);
+CREATE INDEX IF NOT EXISTS profile_review_eligibility_change ON profile_review_eligibility(change_id);
+CREATE TABLE IF NOT EXISTS profile_review_followups (
+    person TEXT NOT NULL, change_id TEXT NOT NULL, comment_id TEXT NOT NULL,
+    kind TEXT NOT NULL, followup_ref TEXT NOT NULL, observed_at TEXT,
+    PRIMARY KEY(person, change_id, comment_id, kind, followup_ref)
+);
+CREATE INDEX IF NOT EXISTS profile_review_followups_change ON profile_review_followups(change_id);
+CREATE TRIGGER IF NOT EXISTS profile_review_followups_updated
+AFTER UPDATE OF payload,host,provider ON changes
+WHEN OLD.payload IS NOT NEW.payload OR OLD.host IS NOT NEW.host OR OLD.provider IS NOT NEW.provider
+BEGIN
+    DELETE FROM profile_review_followups WHERE change_id=NEW.id;
+END;
+CREATE TRIGGER IF NOT EXISTS profile_review_followups_deleted AFTER DELETE ON changes
+BEGIN
+    DELETE FROM profile_review_followups WHERE change_id=OLD.id;
+END;
+CREATE TRIGGER IF NOT EXISTS profile_review_eligibility_updated
+AFTER UPDATE OF payload,host,provider ON changes
+WHEN OLD.payload IS NOT NEW.payload OR OLD.host IS NOT NEW.host OR OLD.provider IS NOT NEW.provider
+BEGIN
+    DELETE FROM profile_review_eligibility WHERE change_id=NEW.id;
+END;
+CREATE TRIGGER IF NOT EXISTS profile_review_eligibility_deleted AFTER DELETE ON changes
+BEGIN
+    DELETE FROM profile_review_eligibility WHERE change_id=OLD.id;
+END;
 CREATE TABLE IF NOT EXISTS observations (
     person TEXT NOT NULL, id TEXT NOT NULL, context_id TEXT,
     provenance TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(person, id, provenance)
@@ -122,6 +157,22 @@ def save_change(db, record, *, imported=False):
         {**record, "payload": payload},
     )
     return "updated" if old else "new"
+
+
+def migrate_review_flags(db):
+    flags = {"changes_after": "verified_non_merge_push", "discussion_after": "substantive_reply"}
+    columns = {row[1] for row in db.execute("PRAGMA table_info(profile_review_eligibility)")}
+    if flags.keys() <= columns:
+        return
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        columns = {row[1] for row in db.execute("PRAGMA table_info(profile_review_eligibility)")}
+        for field, reason in flags.items():
+            if field not in columns:
+                db.execute(f"""ALTER TABLE profile_review_eligibility ADD COLUMN {field}
+                               INTEGER NOT NULL DEFAULT 0 CHECK({field} IN (0,1))""")
+                db.execute(f"""UPDATE profile_review_eligibility SET {field}=1
+                               WHERE instr('+' || reason || '+', ?) > 0""", (f"+{reason}+",))
 
 
 def backfill(db):

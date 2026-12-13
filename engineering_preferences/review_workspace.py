@@ -1,20 +1,212 @@
 """Profile review filters, stable navigation, and structured source rendering."""
 
 import json
+import re
 from urllib.parse import urlencode
 
 from . import annotation_store as store
 from .dashboard import text
-from .evidence_targets import Attribution
-from .records import canonical, comment_id, saved_identities
+from .evidence_targets import Attribution, account_name
+from .records import canonical, comment_id, opaque, saved_identities, timestamp
 
 
 PAGE_SIZE = 25
+REVIEW_POLICY_VERSION = 6
 KINDS = {"change": "Changes", "thread": "Threads", "comment": "Comments and reviews",
          "file": "Files", "hunk": "Diff hunks"}
 STATUSES = {"unreviewed": "Unreviewed", "partial": "Partial review", "complete": "Fully reviewed",
             "irrelevant": "Irrelevant", "rereview": "Needs re-review",
             "conflict": "Category conflicts", "inspected": "PR inspected", "uninspected": "PR inspection pending"}
+REACTION = re.compile(
+    r"(?:\s|:[A-Za-z0-9_+-]+:|[\U0001F000-\U0001FAFF\u2600-\u27BF"
+    r"\u200d\u20e3\ufe0e\ufe0f\U000E0020-\U000E007F]|[0-9#*]\ufe0f?\u20e3)*"
+)
+
+
+GITLAB_PUSH_NOTE = re.compile(r"^added [1-9]\d* commits?\b", re.IGNORECASE)
+GITLAB_PUSH_COMMIT = re.compile(r"(?:<li>\s*|^\s*[*-]\s*)([a-f0-9]{7,40})(?![a-f0-9]|\s*\.\.)", re.MULTILINE)
+
+
+def comment_time(record):
+    return timestamp(record.get("created_at") or record.get("submitted_at"))
+
+
+def observed_pushes(payload):
+    """Use provider-observed push times rather than dates embedded in commits."""
+    revisions = {}
+    timeline = payload.get("timeline", [])
+    for record in (*payload.get("commits", []), *timeline):
+        if record.get("sha") and isinstance(record.get("parents"), list):
+            revisions.setdefault(record["sha"], set()).add(len(record["parents"]))
+    pull = payload["pull"]
+    integration_commits = {pull.get("merge_commit_sha"), pull.get("squash_commit_sha")} if (
+        pull.get("merged") or pull.get("state") == "merged"
+    ) else set()
+    pushes = set()
+    for event in timeline:
+        when = timestamp(event.get("created_at"))
+        if not when:
+            continue
+        identifiers = []
+        if event.get("event") in {"head_ref_force_pushed", "head_ref_pushed", "pushed", "push"}:
+            branch = (pull.get("head") or {}).get("ref")
+            ref = event.get("ref")
+            if not ref or (branch and ref in {branch, f"refs/heads/{branch}"}):
+                identifiers = [event.get("commit_id") or event.get("after")]
+        elif event.get("system") and GITLAB_PUSH_NOTE.match(event.get("body") or ""):
+            identifiers = GITLAB_PUSH_COMMIT.findall(event["body"])
+        for identifier in filter(None, identifiers):
+            matches = [sha for sha in revisions if sha.startswith(identifier)]
+            if len(matches) == 1 and revisions[matches[0]] == {1} and matches[0] not in integration_commits:
+                pushes.add((when, matches[0]))
+    return sorted(pushes)
+
+
+def later_push(record, pushes):
+    commented = comment_time(record)
+    original = record.get("original_commit_id") or record.get("commit_id")
+    if commented:
+        return next(((when, sha) for when, sha in pushes if when > commented and sha != original), None)
+    return None
+
+
+def labelable_discussions(payload, targets, *, attribution=None, signals=None, context=None, followups=None):
+    """Keep target-authored comments with a substantive reply or verified follow-up."""
+    eligible = set()
+    pushes = observed_pushes(payload)
+    change_id = next(item.id for item in targets.values() if item.kind == "change")
+    for thread in (item for item in targets.values() if item.kind == "thread"):
+        entries = [(group, record) for group, record in thread.source
+                   if (not record.get("system") and (record.get("user") or {}).get("type") != "Bot"
+                       and not (record.get("user") or {}).get("bot")
+                       and not account_name(record).casefold().endswith("[bot]")
+                       and not REACTION.fullmatch(record.get("body") or ""))]
+        qualified = set()
+        for index, (group, record) in enumerate(entries):
+            if attribution is not None and not attribution.is_target(record):
+                continue
+            if signals is not None:
+                signals.add("substantive_comment")
+            author = account_name(record).casefold()
+            identifier = comment_id(change_id, group, record["id"])
+            replies = {}
+            anchor_time = comment_time(record)
+            for other_index, (other_group, other) in enumerate(entries):
+                reply_time = comment_time(other)
+                follows = reply_time > anchor_time if anchor_time and reply_time else other_index > index
+                if not follows:
+                    continue
+                other_author = account_name(other).casefold()
+                explicit = other.get("in_reply_to_id") == record["id"]
+                threaded = record.get("thread_id") and record["thread_id"] == other.get("thread_id")
+                if (explicit or threaded) and (not author or not other_author or author != other_author):
+                    replies[comment_id(change_id, other_group, other["id"])] = reply_time
+            if replies:
+                qualified.add(identifier)
+                if attribution is None:
+                    qualified.update(replies)
+                if context is not None:
+                    context.update(replies)
+                if signals is not None:
+                    signals.add("substantive_reply")
+                if followups is not None:
+                    followups.extend((identifier, "substantive_reply", ref, when.isoformat() if when else None)
+                                     for ref, when in replies.items())
+            if push := later_push(record, pushes):
+                when, sha = push
+                qualified.add(identifier)
+                if signals is not None:
+                    signals.add("verified_non_merge_push")
+                if followups is not None:
+                    followups.append((identifier, "verified_non_merge_push", sha, when.isoformat()))
+        if qualified:
+            eligible.update(qualified)
+            eligible.add(thread.id)
+    return eligible
+
+
+def identity_fingerprint(identities):
+    return opaque(sorted(identities) if identities is not None else None)
+
+
+def scan_review_eligibility(db, person, configuration=None):
+    """Persist current policy decisions in short batches and reuse unchanged flags."""
+    identities = saved_identities(db, person, configuration) if configuration is not None else None
+    identity_key = identity_fingerprint(identities)
+    cursor, scanned = "", 0
+    while True:
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            changes = db.execute("""SELECT c.id,c.provider,c.host,c.payload FROM changes c
+                WHERE c.id>? AND NOT EXISTS (
+                    SELECT 1 FROM profile_review_eligibility f
+                    WHERE f.change_id=c.id AND f.policy_version=? AND f.person=? AND f.identity_key=?
+                ) ORDER BY c.id LIMIT 32""", (cursor, REVIEW_POLICY_VERSION, person, identity_key)).fetchall()
+            if not changes:
+                break
+            flags, proofs = [], []
+            evaluated = store.now()
+            for change, provider, host, raw in changes:
+                payload = json.loads(raw)
+                targets = {item.id: item for item in store.evidence_targets(change, payload)}
+                signals = set()
+                attribution = Attribution(provider, host, payload, identities) if identities is not None else None
+                followups = []
+                eligible = labelable_discussions(
+                    payload, targets, signals=signals, attribution=attribution, followups=followups,
+                )
+                proofs.extend((person, change, *item) for item in followups)
+                if eligible:
+                    reason = "+".join(sorted(signals - {"substantive_comment"}))
+                else:
+                    reason = "no_substantive_target_comment" if identities is not None else "no_substantive_discussion"
+                    if "substantive_comment" in signals:
+                        reason = "no_qualifying_followup"
+                threads = sum(targets[key].kind == "thread" for key in eligible)
+                flags.append((person, change, identity_key, REVIEW_POLICY_VERSION, int(bool(eligible)), reason,
+                              threads, evaluated, int("verified_non_merge_push" in signals),
+                              int("substantive_reply" in signals)))
+            db.executemany("DELETE FROM profile_review_followups WHERE person=? AND change_id=?",
+                           ((person, change[0]) for change in changes))
+            db.executemany("""INSERT OR REPLACE INTO profile_review_eligibility
+                (person,change_id,identity_key,policy_version,eligible,reason,qualifying_threads,evaluated_at,
+                 changes_after,discussion_after) VALUES (?,?,?,?,?,?,?,?,?,?)""", flags)
+            db.executemany("INSERT OR IGNORE INTO profile_review_followups VALUES (?,?,?,?,?,?)", proofs)
+            cursor = changes[-1][0]
+            scanned += len(changes)
+    scope = REVIEW_POLICY_VERSION, person, identity_key
+    summary = db.execute("""SELECT eligible,reason,count(*) FROM profile_review_eligibility
+                            WHERE policy_version=? AND person=? AND identity_key=? GROUP BY eligible,reason""",
+                         scope).fetchall()
+    changes_after, discussion_after = db.execute(
+        """SELECT coalesce(sum(changes_after),0),coalesce(sum(discussion_after),0)
+           FROM profile_review_eligibility WHERE policy_version=? AND person=? AND identity_key=?""", scope,
+    ).fetchone()
+    total = sum(row[2] for row in summary)
+    eligible_count = sum(count for eligible, _, count in summary if eligible)
+    return {
+        "person": person, "policy_version": REVIEW_POLICY_VERSION, "scanned": scanned, "flagged": total,
+        "eligible": eligible_count, "ineligible": total - eligible_count,
+        "pending": db.execute("SELECT COUNT(*) FROM changes").fetchone()[0] - total,
+        "changes_after": changes_after, "discussion_after": discussion_after,
+        "reasons": {reason: count for _, reason, count in summary},
+    }
+
+
+def can_label(db, change, target, *, planned=False, identities=None):
+    row = db.execute("SELECT provider,host,payload FROM changes WHERE id=?", (change,)).fetchone()
+    if not row:
+        return False
+    payload = json.loads(row[2])
+    targets = {item.id: item for item in store.evidence_targets(change, payload)}
+    item = targets.get(target)
+    if not item:
+        return False
+    attribution = Attribution(*row[:2], payload, identities) if identities is not None else None
+    discussions = labelable_discussions(payload, targets, attribution=attribution)
+    if item.kind in {"thread", "comment"}:
+        return target in discussions
+    return bool(discussions) or planned
 
 
 def filters_for(db, person, params):
@@ -78,6 +270,11 @@ def browse(db, person, configuration, filters, *, boundary=None, reverse=False, 
             return
         predicates.append(f"c.id IN ({','.join('?' for _ in selection)})")
         parameters.extend(selection)
+    else:
+        predicates.append("""NOT EXISTS (SELECT 1 FROM profile_review_eligibility f
+            WHERE f.change_id=c.id AND f.policy_version=? AND f.person=? AND f.identity_key=?
+              AND f.changes_after=0 AND f.discussion_after=0)""")
+        parameters.extend((REVIEW_POLICY_VERSION, person, identity_fingerprint(identities if configuration is not None else None)))
     if category:
         sources = [key for key in registry if store.canonical_category(registry, key) == category]
         if not sources:
@@ -108,6 +305,9 @@ def browse(db, person, configuration, filters, *, boundary=None, reverse=False, 
             decisions.setdefault(item["target_id"], []).append(item)
         reviews = store.change_reviews(db, person, change)
         targets = {target.id: target for target in store.evidence_targets(change, payload)}
+        discussions = labelable_discussions(payload, targets, attribution=attribution if configuration is not None else None)
+        if not discussions and selection is None:
+            continue
         # Follow the same PR, thread-with-replies, file-and-hunks order as the detail page.
         identifiers = [change]
         for target in targets.values():
@@ -137,6 +337,8 @@ def browse(db, person, configuration, filters, *, boundary=None, reverse=False, 
             if kind and kind != target.kind and status not in {"inspected", "uninspected"}:
                 continue
             human = decisions.get(target.id, [])
+            if target.kind in {"thread", "comment"} and target.id not in discussions:
+                continue
             if category and not any(item["effective_category"] == category and item["decision"] == "confirmed"
                                     for item in store.current_decisions(target, human)):
                 continue

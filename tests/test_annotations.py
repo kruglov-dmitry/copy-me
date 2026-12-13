@@ -21,7 +21,10 @@ class EvidenceAnnotations(unittest.TestCase):
             database = Path(directory) / "evidence.sqlite3"
             payload = {
                 "pull": {"number": 7, "title": "Handle retries", "body": "Original description"},
-                "discussion": [{"id": 9, "body": "<script>Review comment</script>"}],
+                "discussion": [
+                    {"id": 9, "thread_id": "retry-thread", "body": "<script>Review comment</script>"},
+                    {"id": 10, "thread_id": "retry-thread", "body": "The retry limit is intentional."},
+                ],
                 "files": [{"filename": "retry.py", "patch": "- old\n+ new"}],
             }
             change = change_record("gitlab", "git.example.com", "team/app", 3, payload)

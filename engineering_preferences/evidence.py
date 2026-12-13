@@ -27,6 +27,7 @@ def connect(path):
     path.parent.mkdir(parents=True, exist_ok=True)
     database = sqlite3.connect(path)
     database.executescript(SCHEMA + records.SCHEMA)
+    records.migrate_review_flags(database)
     records.backfill(database)
     migrate(database)
     return database

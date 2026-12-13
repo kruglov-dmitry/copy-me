@@ -91,6 +91,8 @@ def normalize(mr, discussions, commits, diffs):
         "inline": inline, "discussion": general, "reviews": reviews,
         "commits": [
             {"sha": item["id"], "html_url": f"{url.split('/-/merge_requests/')[0]}/-/commit/{item['id']}",
+             **({"parents": [{"sha": parent} for parent in item["parent_ids"]]}
+                if isinstance(item.get("parent_ids"), list) else {}),
              "commit": {"message": item.get("message", ""), "author": {
                  "name": item.get("author_name"), "email": item.get("author_email"),
                  "date": item.get("authored_date"),

@@ -96,7 +96,8 @@ def index_page(db, person, configuration, filters, boundary, token, selection=No
 def detail_page(db, person, change_id, change, token, *, configuration=None, focus=None, filters=None, selection=None, plan=None):
     provider, host, repository, number, payload = change
     pull = payload["pull"]
-    attribution = Attribution(provider, host, payload, saved_identities(db, person, configuration or {}))
+    identities = saved_identities(db, person, configuration or {})
+    attribution = Attribution(provider, host, payload, identities)
     filters = filters or {"scope": "profile"}
     kind = "MR" if provider == "gitlab" else "PR"
     registry = store.category_registry(db)
@@ -106,6 +107,19 @@ def detail_page(db, person, change_id, change, token, *, configuration=None, foc
     for item in store.get_annotations(db, person, change_id):
         decisions.setdefault(item["target_id"], []).append(item)
     reviews = store.change_reviews(db, person, change_id)
+    context = set()
+    discussions = workspace.labelable_discussions(
+        payload, targets, attribution=attribution if configuration is not None else None, context=context,
+    )
+    if not discussions and selection is None:
+        return workspace_page(
+            "Change excluded from labeling", "",
+            '<p>No substantive discussion with a reply or verified follow-up edit.</p>'
+            '<p><a href="/">Browse labelable changes</a></p>',
+        )
+    source_targets = targets
+    targets = {key: item for key, item in targets.items()
+               if item.kind not in {"thread", "comment"} or key in discussions}
     focused = focus if focus in targets else change_id
     suggestions = semantic_ui.detail_suggestions(
         db, person, change_id, {focused: targets[focused]} if focus in targets else targets, token, decisions,
@@ -137,7 +151,7 @@ def detail_page(db, person, change_id, change, token, *, configuration=None, foc
            f'<form class="annotation-form" action="/review/undo" method="post">'
            f'<input type="hidden" name="token" value="{token}"><button>Undo last review action</button></form>')
 
-    def form(target):
+    def form(target, *, editable=True):
         items = decisions.get(target.id, [])
         status, stale = store.review_summary(target, items, reviews.get(target.id))
         conflict = store.decision_conflicts(target.fingerprint, items)
@@ -158,7 +172,7 @@ def detail_page(db, person, change_id, change, token, *, configuration=None, foc
             decision = "not yet reviewed" if item["decision"] == "unreviewed" else item["decision"]
             position = f' · position: {text(item["position"])}' if item["position"] else ""
             editor = ""
-            if focus not in targets or focus == target.id:
+            if editable and (focus not in targets or focus == target.id):
                 decision_options = workspace.select("decision", {
                     "confirmed": "Relevant", "rejected": "Irrelevant to category", "unreviewed": "Unreviewed",
                 }, item["decision"])
@@ -179,6 +193,8 @@ def detail_page(db, person, change_id, change, token, *, configuration=None, foc
                 )
             existing.append(f'<li>{text(item["label"])} · {decision}{position}{changed}{location}{note}{editor}</li>')
         labels = f'<ul class="annotation-decisions">{"".join(existing)}</ul>' if existing else ""
+        if not editable:
+            return f'<p class="attribution">{text(attribution.label(target))} · reply context</p>{labels}'
         if focus in targets and target.id != focused:
             label = "Needs re-review" if stale else REVIEW_LABELS[status]
             return (f'<p class="attribution">{text(attribution.label(target))}</p>{labels}'
@@ -242,6 +258,8 @@ def detail_page(db, person, change_id, change, token, *, configuration=None, foc
         comments = []
         for group, record in target.source:
             identifier = comment_id(change_id, group, record["id"])
+            if identifier not in discussions and identifier not in context:
+                continue
             related = workspace.related_hunks(record, targets)
             for diff in related:
                 hunk_discussions.setdefault(diff, []).append(identifier)
@@ -252,7 +270,7 @@ def detail_page(db, person, change_id, change, token, *, configuration=None, foc
             comments.append(
                 f'<section class="panel{highlight}" id="evidence-{identifier}">'
                 f'{render_comment(record, COMMENT_GROUPS[group], source_label="Open original comment")}'
-                f'{links}{form(targets[identifier])}</section>'
+                f'{links}{form(source_targets[identifier], editable=identifier in discussions)}</section>'
             )
         threads.append(f'<section class="panel" id="evidence-{target.id}"><h3>Thread {index}</h3>'
                        f'{form(target)}{"".join(comments)}</section>')
@@ -283,7 +301,7 @@ def detail_page(db, person, change_id, change, token, *, configuration=None, foc
             f'<section class="panel" id="evidence-{target.id}"><h3>{text(title)}</h3>'
             f'<p>{text(availability)}</p>{links}{form(target)}{raw}{"".join(sections)}</section>'
         )
-    unavailable = (decisions.keys() | reviews.keys()) - targets.keys()
+    unavailable = (decisions.keys() | reviews.keys()) - source_targets.keys()
     orphaned = ""
     if unavailable:
         retained = [
@@ -293,6 +311,7 @@ def detail_page(db, person, change_id, change, token, *, configuration=None, foc
             for key in sorted(unavailable)
         ]
         orphaned = f'<h2>Unavailable evidence</h2><ul>{"".join(retained)}</ul>'
+    discussion = '<h2>Discussion threads</h2>' + "".join(threads) if threads else ""
     return workspace_page(
         f'{kind} #{number} · {pull.get("title") or "Untitled change"}',
         f'<p class="breadcrumb"><a href="/">Collected evidence</a> · {text(host)}/{text(repository)}</p>',
@@ -301,7 +320,7 @@ def detail_page(db, person, change_id, change, token, *, configuration=None, foc
         f'<p>{github_link(pull.get("html_url"), "Open original change")}</p>'
         f'<pre>{text(pull.get("body") or "No description recorded.")}</pre>'
         f'{form(targets[change_id])}</section>'
-        f'<h2>Discussion threads</h2>{"".join(threads) or "<p>No discussion recorded.</p>"}'
+        f'{discussion}'
         f'<h2>Code diffs</h2>{"".join(patches) or "<p>No diffs recorded.</p>"}{orphaned}',
     )
 
@@ -436,9 +455,9 @@ def create_server(database, person, *, encoder=None, configuration=None, selecti
                             feedback = ""
                             if all(re.fullmatch(r"[0-9]{1,3}", value) for value in (saved, skipped)):
                                 feedback = f"<p>{saved} decisions saved · {skipped} already reviewed or changed.</p>"
-                            identities = (None if configuration is None or params.get("scope") == ["all"]
-                                          else saved_identities(db, person, configuration))
-                            document = semantic_ui.queue(db, person, state, offset, token, feedback, identities=identities)
+                            identities = None if configuration is None else saved_identities(db, person, configuration)
+                            document = semantic_ui.queue(db, person, state, offset, token, feedback, identities=identities,
+                                                         scope_all=params.get("scope") == ["all"])
                             title = "Review machine suggestions"
                         elif route.path == "/suggestions/similar":
                             target = params.get("target", [""])[0]
@@ -454,7 +473,9 @@ def create_server(database, person, *, encoder=None, configuration=None, selecti
                             if not category or encoder is None:
                                 raise ValueError("Select an active category and configure a local embedding model.")
                             matches = semantic.category_matches(db, encoder, key, limit=semantic_ui.PAGE_SIZE)
-                            document = semantic_ui.matches_page(db, matches, token, category=category, person=person)
+                            identities = None if configuration is None else saved_identities(db, person, configuration)
+                            document = semantic_ui.matches_page(db, matches, token, category=category, person=person,
+                                                                identities=identities)
                             title = f'Matching evidence · {category["label"]}'
                 except (OSError, ValueError) as error:
                     document, title = f'<p>{text(error)}</p>', "Semantic index unavailable"
@@ -472,7 +493,8 @@ def create_server(database, person, *, encoder=None, configuration=None, selecti
                             self.html(409, workspace_page("Evaluation evidence unavailable", "", f"<p>{text(error)}</p>"))
                             return
                     change = get_change(db, match[1])
-                    focus = parse_qs(route.query).get("focus", [""])[0]
+                    params = parse_qs(route.query)
+                    focus = params.get("focus", [""])[0]
                     filters = workspace.filters_for(db, person, {})
                     if change and store.DIGEST.fullmatch(focus):
                         workspace.remember(db, person, filters, match[1], focus)
@@ -511,12 +533,13 @@ def create_server(database, person, *, encoder=None, configuration=None, selecti
             back = self.path
             try:
                 with closing(sqlite3.connect(database)) as db:
+                    identities = None if configuration is None else saved_identities(db, person, configuration)
                     if self.path == "/review/undo":
                         undone = store.undo_review(db, person, selection=selection)
                         back = workspace.location(*undone) if undone else "/"
                     elif self.path == "/suggestions/decide":
                         choices = params.get("selection", [])
-                        saved, skipped = semantic_ui.record_selection(db, person, choices, data.get("decision"))
+                        saved, skipped = semantic_ui.record_selection(db, person, choices, data.get("decision"), identities=identities)
                         change = data.get("return_change", "")
                         if re.fullmatch(r"[0-9a-f]{64}", change):
                             target = json.loads(choices[0])[0]
@@ -533,6 +556,10 @@ def create_server(database, person, *, encoder=None, configuration=None, selecti
                         move, decision = data.get("move"), data.get("decision", "")
                         reviewed = data.get("review")
                         categories = params.get("category", [])
+                        if move != "skip" and not workspace.can_label(
+                            db, match[1], target, planned=plan is not None, identities=identities
+                        ):
+                            raise ValueError("This evidence does not meet the discussion criteria for labeling.")
                         version = plan["sources"][match[1]] if plan else None
                         if move == "inspect":
                             store.inspect_change(db, person, match[1], expected=data.get("fingerprint"),
@@ -594,14 +621,17 @@ def create_server(database, person, *, encoder=None, configuration=None, selecti
 
 def run(database, person, *, config=None, config_directory=None, plan=None, split="held-out"):
     selection = None
+    configuration = config.get("people", {}).get(person, {}) if config is not None else None
     with closing(connect(database)) as db:
         if plan:
             from .semantic_evaluation import validate_plan
 
             selection = set(plan["splits"][split])
             validate_plan(db, plan, selection)
+        else:
+            flags = workspace.scan_review_eligibility(db, person, configuration)
+            print(f'{flags["eligible"]} changes with a verified push or substantive reply', flush=True)
     encoder = semantic.encoder_for(config, config_directory) if config is not None else None
-    configuration = config.get("people", {}).get(person, {}) if config is not None else None
     with create_server(database, person, encoder=encoder, configuration=configuration, selection=selection, plan=plan) as server:
         print(f"Browse evidence at http://127.0.0.1:{server.server_port}/", flush=True)
         try:

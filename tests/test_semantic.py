@@ -82,6 +82,10 @@ class SemanticWorkflow(unittest.TestCase):
                         change(4, "beta target"), change(5, "unrelated target"), change(6, "beta irrelevant"),
                     ]
                     for item in examples:
+                        item["payload"]["discussion"] = [
+                            {"id": 100, "thread_id": "review", "body": "Please explain the rationale."},
+                            {"id": 101, "thread_id": "review", "body": "The reasoning is in the description."},
+                        ]
                         records.save_change(db, item)
                 alpha = store.save_category(db, "Alpha", description="The alpha concept")
                 beta = store.save_category(db, "Beta")
@@ -114,7 +118,7 @@ class SemanticWorkflow(unittest.TestCase):
                 count = len(encoder.batches)
                 semantic.classify(db, "engineer", encoder, semantic.thresholds({}), progress=lambda _: None)
                 self.assertEqual(len(encoder.batches), count)
-                self.assertEqual(len(semantic.similar(db, encoder.model, alpha_target)), 5)
+                self.assertEqual(len(semantic.similar(db, encoder.model, alpha_target, limit=5)), 5)
 
             with create_server(database, "engineer", encoder=encoder) as server:
                 thread = Thread(target=server.serve_forever)

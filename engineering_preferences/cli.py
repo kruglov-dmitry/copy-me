@@ -260,6 +260,8 @@ def main(argv=None):
     annotation.add_argument("person", help="Profile key under people")
     annotation.add_argument("--review-plan", type=Path, help="Restrict browsing to a semantic evaluation report")
     annotation.add_argument("--review-split", choices=("held-out", "training"), default="held-out")
+    scan = commands.add_parser("scan-review", help="Flag collected changes eligible for a profile's routine labeling")
+    scan.add_argument("person", help="Profile key under people")
     semantics = commands.add_parser("semantic", help="Index evidence and rank categories with a local model")
     semantic_commands = semantics.add_subparsers(dest="semantic_command", required=True)
     indexing = semantic_commands.add_parser("index", help="Generate or update evidence embeddings")
@@ -346,6 +348,11 @@ def main(argv=None):
                 plan=plan, split=args.review_split)
             return 0
         with closing(connect(database_path)) as database:
+            if args.command == "scan-review":
+                from .review_workspace import scan_review_eligibility
+
+                print(json.dumps(scan_review_eligibility(database, args.person, person_config(config, args.person)), indent=2))
+                return 0
             if args.command == "semantic":
                 from . import semantic
 
