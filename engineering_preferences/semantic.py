@@ -14,8 +14,9 @@ from . import annotation_store as store
 from .records import canonical, opaque
 
 
-INPUT_VERSION = "evidence-v1"
-RANKING_VERSION = "cosine-retrieval-v1"
+BASELINE_VERSION = "evidence-v1"
+INPUT_VERSION = "evidence-v2"
+RANKING_VERSION = "cosine-retrieval-v2"
 WINDOW = 192
 MAX_WINDOWS = 8
 BATCH = 16
@@ -145,7 +146,7 @@ class Input:
         return sha256(self.text.encode()).hexdigest()
 
 
-def evidence_text(target):
+def evidence_text(target, version=INPUT_VERSION):
     source = target.source
     if target.kind == "change":
         pull = source["pull"]
@@ -154,8 +155,27 @@ def evidence_text(target):
         if not (source.get("patch") or "").strip():
             return ""
         pieces = (source.get("filename"), source["patch"])
+    elif target.kind == "hunk":
+        if version == BASELINE_VERSION:
+            return ""
+        prefixes = {"addition": "+", "deletion": "-", "context": " ", "metadata": ""}
+        pieces = (source["filename"], source["header"],
+                  "\n".join(prefixes[kind] + line for _, _, kind, line in source["rows"]))
     elif target.kind == "thread":
-        pieces = [record["body"] for _, record in source if (record.get("body") or "").strip()]
+        entries = [(group, record) for group, record in source if (record.get("body") or "").strip()]
+        if version == BASELINE_VERSION:
+            pieces = [record["body"] for _, record in entries]
+        else:
+            from .evidence_targets import account_name
+
+            speakers = {}
+            pieces = []
+            for group, record in entries:
+                author = account_name(record)
+                speaker = speakers.setdefault(author, len(speakers) + 1) if author else None
+                label = f"Participant {speaker}" if speaker else "Unknown participant"
+                context = f" · {record['path']}" if record.get("path") else ""
+                pieces.append(f"{label} · {group}{context}\n{record['body']}")
     else:
         if not (source.get("body") or "").strip():
             return ""
@@ -163,31 +183,51 @@ def evidence_text(target):
     return "\n\n".join(piece.strip() for piece in pieces if piece and piece.strip())
 
 
-def category_inputs(category):
-    base = "\n".join(filter(None, (category["label"], category["description"], *category["aliases"],
-                                     *category["positive_examples"])))
-    yield Input("category:" + category["key"], None, "category", base)
-    if category["negative_examples"]:
-        yield Input("negative:" + category["key"], None, "negative", "\n".join(category["negative_examples"]))
+def category_inputs(category, version=INPUT_VERSION):
+    label = category["label"]
+    pieces = (label, category["description"], *category["aliases"])
+    if version == BASELINE_VERSION:
+        yield Input("category:" + category["key"], None, "category",
+                    "\n".join(filter(None, (*pieces, *category["positive_examples"]))))
+        if category["negative_examples"]:
+            yield Input("negative:" + category["key"], None, "negative", "\n".join(category["negative_examples"]))
+        return
+    yield Input("category:" + category["key"], None, "category", "\n".join(filter(None, pieces)))
+    for kind, field in (("positive", "positive_examples"), ("negative", "negative_examples")):
+        for i, example in enumerate(category[field]):
+            if example.strip():
+                yield Input(f"{kind}:{category['key']}:{i}", None, kind, example.strip())
 
 
 def report(message):
     print(message, file=sys.stderr, flush=True)
 
 
-def save_inputs(db, encoder, items, previous):
+def save_inputs(db, encoder, items, previous, version=INPUT_VERSION):
     pending, updates = [], []
+    rows = []
     for item in items:
         cached = previous.get(item.target_id)
         if cached and cached[0] == item.content_hash:
             if cached[1:] != (item.source_hash, item.change_hash):
-                updates.append((item.source_hash, item.change_hash, encoder.model, INPUT_VERSION, item.target_id))
+                updates.append((item.source_hash, item.change_hash, encoder.model, version, item.target_id))
         else:
-            pending.append(item)
-    rows = []
+            # The encoder and long-input policy are unchanged between v1 and v2.
+            # Promote a vector only when the exact input text and model still match.
+            reusable = None
+            if not cached and item.change_id and version == INPUT_VERSION:
+                reusable = db.execute("""SELECT omitted_tokens,vector FROM semantic_embeddings
+                    WHERE model=? AND input_version=? AND target_id=? AND content_hash=?""",
+                    (encoder.model, BASELINE_VERSION, item.target_id, item.content_hash)).fetchone()
+            if reusable:
+                rows.append((encoder.model, version, item.target_id, item.change_id, item.kind,
+                             item.content_hash, item.source_hash, item.change_hash, *reusable))
+            else:
+                pending.append(item)
+    promoted = len(rows)
     if pending:
         for item, (vector, omitted) in zip(pending, encoder.encode([item.text for item in pending])):
-            rows.append((encoder.model, INPUT_VERSION, item.target_id, item.change_id, item.kind,
+            rows.append((encoder.model, version, item.target_id, item.change_id, item.kind,
                          item.content_hash, item.source_hash, item.change_hash, omitted, vector.astype("<f4").tobytes()))
     if rows or updates:
         with db:
@@ -197,14 +237,16 @@ def save_inputs(db, encoder, items, previous):
                 change_hash=excluded.change_hash,omitted_tokens=excluded.omitted_tokens,vector=excluded.vector""", rows)
             db.executemany("""UPDATE semantic_embeddings SET source_hash=?,change_hash=?
                 WHERE model=? AND input_version=? AND target_id=?""", updates)
-    return len(pending), len(items) - len(pending), sum(row[-2] for row in rows)
+    return len(pending), len(items) - len(pending), sum(row[-2] for row in rows[promoted:])
 
 
-def index(db, encoder, *, limit=None, batch_size=BATCH, progress=report):
+def index(db, encoder, *, limit=None, batch_size=BATCH, progress=report, version=INPUT_VERSION, selection=None):
     started = monotonic()
     stats = Counter()
-    suffix = " LIMIT ?" if limit is not None else ""
     total = db.execute("SELECT COUNT(*) FROM changes").fetchone()[0]
+    if selection is not None:
+        selection = sorted(set(selection))
+        total = len(selection)
     total = min(limit, total) if limit is not None else total
     progress(f"Indexing {total} changes")
     # Read pages independently so batch commits remain visible to other SQLite connections.
@@ -213,24 +255,29 @@ def index(db, encoder, *, limit=None, batch_size=BATCH, progress=report):
     scanned = 0
 
     def flush():
-        added, cached, omitted = save_inputs(db, encoder, items, previous)
+        added, cached, omitted = save_inputs(db, encoder, items, previous, version)
         stats.update(embedded=added, reused=cached, omitted_tokens=omitted)
         items.clear()
         previous.clear()
 
     last_report = started
     while scanned < total:
-        changes = db.execute("SELECT id,payload FROM changes WHERE id>? ORDER BY id LIMIT ?",
-                             (last, min(32, total - scanned))).fetchall()
+        if selection is not None:
+            page = selection[scanned:min(scanned + 32, total)]
+            changes = db.execute(f"SELECT id,payload FROM changes WHERE id IN ({','.join('?' for _ in page)}) ORDER BY id",
+                                 page).fetchall()
+        else:
+            changes = db.execute("SELECT id,payload FROM changes WHERE id>? ORDER BY id LIMIT ?",
+                                 (last, min(32, total - scanned))).fetchall()
         if not changes:
             break
         for change_id, raw in changes:
             change_hash = sha256(raw.encode()).hexdigest()
             cached = {row[0]: row[1:] for row in db.execute("""SELECT target_id,content_hash,source_hash,change_hash
                 FROM semantic_embeddings WHERE model=? AND input_version=? AND change_id=?""",
-                (encoder.model, INPUT_VERSION, change_id))}
+                (encoder.model, version, change_id))}
             for target in store.evidence_targets(change_id, json.loads(raw)):
-                text = evidence_text(target)
+                text = evidence_text(target, version)
                 if text:
                     items.append(Input(target.id, change_id, target.kind, text, target.fingerprint, change_hash))
                     if target.id in cached:
@@ -253,13 +300,14 @@ def vector(np, blob):
     return np.frombuffer(blob, dtype="<f4")
 
 
-def current_evidence_rows(db, model, *, with_vector=False):
-    parameters = model, INPUT_VERSION
+def current_evidence_rows(db, model, *, with_vector=False, version=INPUT_VERSION, selection=None):
+    parameters = model, version
     hashes = {
         key: sha256(raw.encode()).hexdigest() for key, raw in db.execute("""
             SELECT c.id,c.payload FROM changes c WHERE EXISTS (
                 SELECT 1 FROM semantic_embeddings e WHERE e.model=? AND e.input_version=? AND e.change_id=c.id
             )""", parameters)
+        if selection is None or key in selection
     }
     columns = "target_id,change_id,kind,source_hash,change_hash,omitted_tokens"
     if with_vector:
@@ -270,23 +318,23 @@ def current_evidence_rows(db, model, *, with_vector=False):
             yield row
 
 
-def evidence_matrix(db, model, np):
+def evidence_matrix(db, model, np, version=INPUT_VERSION, selection=None):
     metadata, blobs = [], []
-    for row in current_evidence_rows(db, model, with_vector=True):
+    for row in current_evidence_rows(db, model, with_vector=True, version=version, selection=selection):
         metadata.append(row[:-1])
         blobs.append(vector(np, row[-1]))
     return metadata, np.stack(blobs) if blobs else np.empty((0, 0), dtype=np.float32)
 
 
-def category_vectors(db, encoder, registry, np):
-    items = [item for entry in registry.values() if not entry["archived"] for item in category_inputs(entry)]
+def category_vectors(db, encoder, registry, np, version=INPUT_VERSION):
+    items = [item for entry in registry.values() if not entry["archived"] for item in category_inputs(entry, version)]
     previous = {row[0]: row[1:] for row in db.execute("""SELECT target_id,content_hash,source_hash,change_hash
         FROM semantic_embeddings WHERE model=? AND input_version=? AND change_id IS NULL""",
-        (encoder.model, INPUT_VERSION))}
+        (encoder.model, version))}
     for start in range(0, len(items), BATCH):
-        save_inputs(db, encoder, items[start:start + BATCH], previous)
+        save_inputs(db, encoder, items[start:start + BATCH], previous, version)
     return {key: vector(np, blob) for key, blob in db.execute("""SELECT target_id,vector FROM semantic_embeddings
-        WHERE model=? AND input_version=? AND change_id IS NULL""", (encoder.model, INPUT_VERSION))}
+        WHERE model=? AND input_version=? AND change_id IS NULL""", (encoder.model, version))}
 
 
 def thresholds(config):
@@ -303,15 +351,20 @@ def thresholds(config):
     return result
 
 
-def examples_for(db, person, metadata, registry):
+def examples_for(db, person, metadata, registry, *, training_changes=None):
     locations = {row[0]: i for i, row in enumerate(metadata)}
     examples, decisions = defaultdict(list), defaultdict(set)
+    reviews = {(target, fingerprint) for target, fingerprint in db.execute(
+        "SELECT target_id,fingerprint FROM evidence_reviews WHERE person=? AND status='irrelevant'", (person,))}
     for target, key, decision, fingerprint in db.execute("""SELECT target_id,category_key,decision,fingerprint
-        FROM evidence_annotations WHERE person=? AND decision IN ('confirmed','rejected')""", (person,)):
+        FROM evidence_annotations WHERE person=? AND relevance_reviewed=1 AND decision IN ('confirmed','rejected')""", (person,)):
         category = store.canonical_category(registry, key)
-        decisions[target].add(category)
         index = locations.get(target)
-        if index is not None and fingerprint == metadata[index][3]:
+        if index is None or fingerprint != metadata[index][3]:
+            continue
+        decisions[target].add(category)
+        if ((target, fingerprint) not in reviews
+                and (training_changes is None or metadata[index][1] in training_changes)):
             examples[category, decision].append(index)
     return examples, decisions
 
@@ -334,6 +387,46 @@ def best_example(np, batch, vectors, examples, groups, rows):
     return best, indices
 
 
+def score_batch(np, vectors, start, stop, keys, category_items, prototypes, examples, groups):
+    batch = vectors[start:stop]
+    if not keys:
+        return np.empty((len(batch), 0)), np.empty((len(batch), 0)), {}, {}
+    anchors = np.stack([prototypes["category:" + key] for key in keys])
+    base = batch @ anchors.T
+    scores = base.copy()
+    signals, counterexamples = {}, {}
+    for j, key in enumerate(keys):
+        positive = [prototypes[item.target_id] for item in category_items[key] if item.kind == "positive"]
+        if positive:
+            scores[:, j] = 0.75 * base[:, j] + 0.25 * (batch @ np.stack(positive).T).max(axis=1)
+        for decision, weight in (("confirmed", 0.20), ("rejected", -0.25)):
+            sample = examples[key, decision]
+            if sample:
+                similarity, closest = best_example(np, batch, vectors, sample, groups, np.arange(start, stop))
+                scores[:, j] += weight * np.clip((similarity - 0.60) / 0.40, 0, 1)
+                signals[j, decision] = similarity, closest
+        negative = [prototypes[item.target_id] for item in category_items[key] if item.kind == "negative"]
+        if negative:
+            cosine = (batch @ np.stack(negative).T).max(axis=1)
+            penalty = np.maximum(0, cosine - base[:, j])
+            scores[:, j] -= 0.20 * penalty
+            counterexamples[j] = cosine, penalty
+    np.clip(scores, -1, 1, out=scores)
+    return scores, base, signals, counterexamples
+
+
+def ranking_state(candidates, settings):
+    if any(item["machine"] for item in candidates):
+        return "auto"
+    if candidates:
+        best = candidates[0]["score"]
+        if best >= settings["display_threshold"]:
+            return "suggested"
+        if best >= settings["display_threshold"] - settings["ambiguity_margin"]:
+            return "ambiguous"
+    return "uncategorized"
+
+
 def classify(db, person, encoder, settings, *, progress=report):
     np = numpy()
     started = monotonic()
@@ -343,10 +436,23 @@ def classify(db, person, encoder, settings, *, progress=report):
     registry = {entry["key"]: entry for entry in store.categories(db)}
     prototypes = category_vectors(db, encoder, registry, np)
     keys = [key for key, entry in registry.items() if not entry["archived"]]
-    anchors = np.stack([prototypes["category:" + key] for key in keys]) if keys else None
+    category_items = {key: tuple(category_inputs(registry[key])) for key in keys}
     category_hashes = {key: category_signature(registry[key]) for key in keys}
     examples, decisions = examples_for(db, person, metadata, registry)
     groups = np.asarray([row[1] for row in metadata])
+    closed = {
+        (target, fingerprint): store.parse_date(when) for target, fingerprint, when in db.execute(
+            """SELECT target_id,fingerprint,updated_at FROM evidence_reviews
+               WHERE person=? AND status='complete' AND relevance_reviewed=1""", (person,),
+        )
+    }
+    for target, fingerprint, when in db.execute(
+        """SELECT target_id,fingerprint,updated_at FROM evidence_annotations
+           WHERE person=? AND decision='unreviewed'""", (person,),
+    ):
+        key = target, fingerprint
+        if key in closed and store.parse_date(when) > closed[key]:
+            del closed[key]
     irrelevant = set(db.execute(
         "SELECT target_id,fingerprint FROM evidence_reviews WHERE person=? AND status='irrelevant'", (person,),
     ))
@@ -354,28 +460,11 @@ def classify(db, person, encoder, settings, *, progress=report):
     last_report = started
     for start in range(0, len(metadata), 128):
         stop = min(start + 128, len(metadata))
-        batch = vectors[start:stop]
-        base = batch @ anchors.T if keys else np.empty((len(batch), 0))
-        scores = base.copy()
-        signals = {}
-        counterexamples = {}
-        for j, key in enumerate(keys):
-            for decision, weight in (("confirmed", 0.20), ("rejected", -0.25)):
-                sample = examples[key, decision]
-                if sample:
-                    similarity, closest = best_example(np, batch, vectors, sample, groups, np.arange(start, stop))
-                    scores[:, j] += weight * np.clip((similarity - 0.60) / 0.40, 0, 1)
-                    signals[j, decision] = similarity, closest
-            negative = prototypes.get("negative:" + key)
-            if negative is not None:
-                cosine = batch @ negative
-                penalty = np.maximum(0, cosine - base[:, j])
-                scores[:, j] -= 0.20 * penalty
-                counterexamples[j] = cosine, penalty
-        np.clip(scores, -1, 1, out=scores)
+        scores, base, signals, counterexamples = score_batch(
+            np, vectors, start, stop, keys, category_items, prototypes, examples, groups)
         for i, (target, change, _, fingerprint, _, _) in enumerate(metadata[start:stop]):
-            if (target, fingerprint) in irrelevant:
-                counts["irrelevant"] += 1
+            if (target, fingerprint) in closed or (target, fingerprint) in irrelevant:
+                counts["irrelevant" if (target, fingerprint) in irrelevant else "reviewed"] += 1
                 continue
             ranked = np.argsort(-scores[i], kind="stable")
             candidates = []
@@ -396,16 +485,10 @@ def classify(db, person, encoder, settings, *, progress=report):
                         if closest[i] != -1 and similarities[i] > 0.60:
                             example = metadata[closest[i]]
                             item[decision] = {"target": example[0], "change": example[1],
+                                              "fingerprint": example[3],
                                               "cosine": round(float(similarities[i]), 5)}
                 candidates.append(item)
-            state = "uncategorized"
-            if candidates and candidates[0]["score"] >= settings["display_threshold"]:
-                if any(item["machine"] for item in candidates):
-                    state = "auto"
-                elif len(candidates) > 1 and candidates[0]["score"] - candidates[1]["score"] < settings["ambiguity_margin"]:
-                    state = "ambiguous"
-                else:
-                    state = "suggested"
+            state = ranking_state(candidates, settings)
             counts[state] += 1
             rows.append((person, target, change, fingerprint, state, canonical(candidates)))
         if monotonic() - last_report >= 5:
@@ -437,9 +520,9 @@ def category_matches(db, encoder, key, *, limit=30):
     return [match(metadata[i], scores[i]) for i in np.argsort(-scores, kind="stable")[:limit]]
 
 
-def similar(db, model, target_id, *, limit=8):
+def similar(db, model, target_id, *, limit=8, version=INPUT_VERSION):
     np = numpy()
-    metadata, vectors = evidence_matrix(db, model, np)
+    metadata, vectors = evidence_matrix(db, model, np, version)
     index = next((i for i, row in enumerate(metadata) if row[0] == target_id), None)
     if index is None:
         return []

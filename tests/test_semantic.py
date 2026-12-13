@@ -13,6 +13,7 @@ from urllib.parse import urlencode
 from engineering_preferences import annotation_store as store, records, semantic, semantic_ui
 from engineering_preferences.annotations import create_server
 from engineering_preferences.evidence import connect
+from engineering_preferences.semantic_evaluation import evaluate, sample_changes
 
 
 class FakeEncoder:
@@ -141,6 +142,9 @@ class SemanticWorkflow(unittest.TestCase):
                             result = client.getresponse()
                             self.assertEqual(result.status, 303)
                             result.read()
+                        client.request("GET", "/suggestions?state=auto")
+                        finished = client.getresponse().read().decode()
+                        self.assertIn("No current items on this page", finished)
                 finally:
                     server.shutdown()
                     thread.join()
@@ -156,3 +160,40 @@ class SemanticWorkflow(unittest.TestCase):
                     semantic.category_signature(semantic_ui.active_registry(db)[beta]),
                 ])]
                 self.assertEqual(semantic_ui.record_selection(db, "engineer", selected, "rejected"), (0, 1))
+
+    def test_evaluation_holds_out_whole_changes_and_counts_only_judged_pairs(self):
+        with tempfile.TemporaryDirectory() as work, closing(connect(Path(work) / "evidence.sqlite3")) as db:
+            with db:
+                db.execute("UPDATE evidence_categories SET archived=1")
+                changes = [change(number, "alpha title", comments=["alpha comment"]) for number in range(1, 11)]
+                for item in changes:
+                    records.save_change(db, item)
+            alpha = store.save_category(db, "Alpha")
+            store.save_category(db, "Beta")
+            selected = sample_changes(db, 72, 10)
+            held_out = sorted(selected, key=lambda key: records.opaque("held-out", 72, key))[:2]
+            for key in held_out:
+                store.set_annotation(db, "engineer", key, key, alpha, "confirmed")
+            encoder = FakeEncoder()
+            result = evaluate(db, "engineer", encoder, semantic.thresholds({}),
+                              limit=10, seed=72, k=1, minimum=2)
+            self.assertEqual(result["held_out_changes"], 2)
+            self.assertEqual(result["review_plan"]["held-out"], sorted(held_out))
+            self.assertFalse(set(result["review_plan"]["training"]).intersection(held_out))
+            for variant in result["variants"]:
+                self.assertEqual(variant["available_indexed_targets"], 30)
+                self.assertEqual(variant["metrics"]["targets"], 6)
+                self.assertEqual(variant["metrics"]["automatic_labels"], 6)
+                self.assertEqual(variant["metrics"]["judged_predictions"], 2)
+                self.assertEqual(variant["metrics"]["reviewed_pair_precision"], 1)
+                self.assertEqual(variant["metrics"]["top_k_hit_rate"], 1)
+                self.assertEqual(variant["common_targets"]["targets"], 6)
+            self.assertEqual(result["variants"][1]["indexing"]["reused"], 20)
+            metadata, _ = semantic.evidence_matrix(db, encoder.model, semantic.numpy())
+            registry = {entry["key"]: entry for entry in store.categories(db)}
+            examples, _ = semantic.examples_for(db, "engineer", metadata, registry,
+                                                training_changes=selected - set(held_out))
+            self.assertFalse(examples)
+            limited = evaluate(db, "engineer", encoder, semantic.thresholds({}),
+                               limit=10, seed=72, k=1, minimum=10, build_index=False)
+            self.assertIsNone(limited["variants"][1]["metrics"]["reviewed_pair_precision"])

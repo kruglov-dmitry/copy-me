@@ -10,6 +10,7 @@ from uuid import uuid4
 
 import yaml
 
+from .evidence_targets import diff_hunks
 from .records import all_changes, canonical, comment_id, discussion_threads, opaque
 
 
@@ -19,9 +20,10 @@ DIGEST = re.compile(r"[0-9a-f]{64}")
 CATEGORY_FIELDS = ("key", "label", "description", "category_group", "aliases",
                    "positive_examples", "negative_examples", "archived", "merged_into", "updated_at")
 DECISION_FIELDS = ("change_id", "target_id", "category_key", "decision", "updated_at",
-                   "note", "location", "fingerprint", "provenance")
-REVIEW_FIELDS = ("change_id", "target_id", "status", "fingerprint", "provenance", "updated_at")
+                   "note", "location", "fingerprint", "provenance", "position", "relevance_reviewed")
+REVIEW_FIELDS = ("change_id", "target_id", "status", "fingerprint", "provenance", "updated_at", "relevance_reviewed")
 SEED_VERSION = "annotation_taxonomy_v1"
+POSITION_VALUES = {"", "supports", "challenges", "mixed"}
 
 
 @dataclass(frozen=True)
@@ -45,7 +47,10 @@ def evidence_targets(change_id, payload):
             yield EvidenceTarget(comment_id(change_id, group, record["id"]), "comment", record)
     for file in payload.get("files", []):
         if file.get("filename"):
-            yield EvidenceTarget(opaque("file-diff", change_id, file["filename"]), "file", file)
+            file_id = opaque("file-diff", change_id, file["filename"])
+            yield EvidenceTarget(file_id, "file", file)
+            for identifier, hunk in diff_hunks(file_id, file):
+                yield EvidenceTarget(identifier, "hunk", hunk)
 
 
 def target_for(db, change_id, target_id):
@@ -61,7 +66,7 @@ def now():
     return datetime.now(timezone.utc).isoformat()
 
 
-def migrate(db):
+def migrate_v1(db):
     """Upgrade the initial annotation tables and seed the editable registry once."""
     if db.execute("SELECT 1 FROM dataset_metadata WHERE key=?", (SEED_VERSION,)).fetchone():
         return
@@ -109,6 +114,36 @@ def migrate(db):
         db.execute("INSERT INTO dataset_metadata VALUES (?, '1')", (SEED_VERSION,))
 
 
+def migrate(db):
+    migrate_v1(db)
+    version = "annotation_relevance_v2"
+    if db.execute("SELECT 1 FROM dataset_metadata WHERE key=?", (version,)).fetchone():
+        return
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        if db.execute("SELECT 1 FROM dataset_metadata WHERE key=?", (version,)).fetchone():
+            return
+        db.execute("ALTER TABLE evidence_annotations ADD COLUMN position TEXT NOT NULL DEFAULT ''")
+        db.execute("ALTER TABLE evidence_annotations ADD COLUMN relevance_reviewed INTEGER NOT NULL DEFAULT 0")
+        db.execute("ALTER TABLE evidence_reviews ADD COLUMN relevance_reviewed INTEGER NOT NULL DEFAULT 0")
+        db.execute("""CREATE TABLE annotation_actions (
+            id INTEGER PRIMARY KEY, person TEXT NOT NULL, created_at TEXT NOT NULL,
+            changes TEXT NOT NULL, undone INTEGER NOT NULL DEFAULT 0
+        )""")
+        db.execute("""CREATE TABLE annotation_workspace (
+            person TEXT PRIMARY KEY, filters TEXT NOT NULL, change_id TEXT, target_id TEXT
+        )""")
+        taxonomy = yaml.safe_load(files(__package__).joinpath("taxonomy.yml").read_text(encoding="utf-8"))
+        for entry in taxonomy:
+            db.execute("""UPDATE evidence_categories SET description=?,negative_examples=?,positive_examples=?,
+                             updated_at='1970-01-01T00:00:01+00:00'
+                         WHERE key=? AND label=? AND updated_at='1970-01-01T00:00:00+00:00'
+                               AND archived=0 AND merged_into IS NULL""",
+                       (entry["description"], canonical(entry.get("negative_examples", [])),
+                        canonical(entry.get("positive_examples", [])), entry["key"], entry["label"]))
+        db.execute("INSERT INTO dataset_metadata VALUES (?, '1')", (version,))
+
+
 def category_values(entry):
     key, label = entry["key"], entry["label"].strip()
     if not key or not label or len(label) > 80:
@@ -133,30 +168,34 @@ def categories(db):
 
 
 def save_category(db, label, *, key=None, **fields):
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        return _save_category(db, label, key=key, **fields)
+
+
+def _save_category(db, label, *, key=None, **fields):
     editable = {"description", "category_group", "aliases", "positive_examples", "negative_examples", "archived"}
     if fields.keys() - editable:
         raise ValueError("Invalid editable category fields.")
-    with db:
-        db.execute("BEGIN IMMEDIATE")
-        registry = {entry["key"]: entry for entry in categories(db)}
-        if key is not None and key not in registry:
-            raise ValueError("Category unavailable.")
-        current = registry.get(key, {})
-        archived = fields.get("archived", current.get("archived", False))
-        if current.get("merged_into") and not archived:
-            raise ValueError("A merged category must remain archived.")
-        label = label.strip()
-        if not archived and any(
-            entry["key"] != key and not entry["archived"] and entry["label"].casefold() == label.casefold()
-            for entry in registry.values()
-        ):
-            raise ValueError("An active category already uses that name.")
-        key = key or uuid4().hex
-        entry = {**current, **fields, "key": key, "label": label, "updated_at": now()}
-        values = category_values(entry)
-        db.execute(f"""INSERT INTO evidence_categories ({','.join(CATEGORY_FIELDS)})
-            VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET
-            {','.join(field + '=excluded.' + field for field in CATEGORY_FIELDS[1:])}""", values)
+    registry = {entry["key"]: entry for entry in categories(db)}
+    if key is not None and key not in registry:
+        raise ValueError("Category unavailable.")
+    current = registry.get(key, {})
+    archived = fields.get("archived", current.get("archived", False))
+    if current.get("merged_into") and not archived:
+        raise ValueError("A merged category must remain archived.")
+    label = label.strip()
+    if not archived and any(
+        entry["key"] != key and not entry["archived"] and entry["label"].casefold() == label.casefold()
+        for entry in registry.values()
+    ):
+        raise ValueError("An active category already uses that name.")
+    key = key or uuid4().hex
+    entry = {**current, **fields, "key": key, "label": label, "updated_at": now()}
+    values = category_values(entry)
+    db.execute(f"""INSERT INTO evidence_categories ({','.join(CATEGORY_FIELDS)})
+        VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET
+        {','.join(field + '=excluded.' + field for field in CATEGORY_FIELDS[1:])}""", values)
     return key
 
 
@@ -194,37 +233,104 @@ def human_provenance(db):
     return "human:" + db.execute("SELECT value FROM dataset_metadata WHERE key='instance_id'").fetchone()[0]
 
 
-def set_annotation(db, person, change_id, target_id, category, decision, *, note="", location=""):
-    if decision not in DECISIONS:
-        raise ValueError("Choose confirmed, rejected, or unreviewed.")
+def _state_row(db, table, person, keys):
+    fields = ("change_id", "target_id", "category_key") if table == "evidence_annotations" else ("change_id", "target_id")
+    where = " AND ".join(f"{key}=?" for key in ("person", *fields))
+    return db.execute(f"SELECT * FROM {table} WHERE {where}", (person, *keys)).fetchone()
+
+
+def remember(db, person, changes):
+    if changes:
+        db.execute("INSERT INTO annotation_actions (person,created_at,changes) VALUES (?,?,?)",
+                   (person, now(), canonical(changes)))
+
+
+def undo_review(db, person, *, selection=None):
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        events = db.execute("""SELECT id,changes FROM annotation_actions WHERE person=? AND undone=0
+                               ORDER BY id DESC""", (person,))
+        for event_id, payload in events:
+            changes = json.loads(payload)
+            if selection is None or all(keys[0] in selection for _, keys, _, _ in changes):
+                break
+        else:
+            return None
+        for table, keys, _, after in changes:
+            if _state_row(db, table, person, keys) != tuple(after):
+                raise ValueError("This decision has changed since the action was recorded.")
+        for table, keys, before, _ in reversed(changes):
+            if table == "evidence_annotations":
+                where = "person=? AND change_id=? AND target_id=? AND category_key=?"
+            else:
+                where = "person=? AND change_id=? AND target_id=?"
+            db.execute(f"DELETE FROM {table} WHERE {where}", (person, *keys))
+            if before:
+                db.execute(f"INSERT INTO {table} VALUES ({','.join('?' for _ in before)})", before)
+        db.execute("UPDATE annotation_actions SET undone=1 WHERE id=?", (event_id,))
+        return changes[0][1][:2]
+
+
+def annotation_at(db, person, change_id, target, category, decision, provenance, *,
+                  note=None, location=None, position=None):
+    if decision not in DECISIONS or (position is not None and position not in POSITION_VALUES):
+        raise ValueError("Choose a valid relevance decision and position.")
+    table, keys = "evidence_annotations", (change_id, target.id, category)
+    prior = _state_row(db, table, person, keys)
+    entry = db.execute("SELECT archived FROM evidence_categories WHERE key=?", (category,)).fetchone()
+    if not entry or (entry[0] and not prior):
+        raise ValueError("Select an active category.")
+    row = (person, *keys, decision, now(), note if note is not None else (prior[6] if prior else ""),
+           location if location is not None else (prior[7] if prior else ""), target.fingerprint, provenance,
+           position if position is not None else (prior[10] if prior else ""), 1)
+    db.execute("""INSERT INTO evidence_annotations VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(person,change_id,target_id,category_key) DO UPDATE SET
+        decision=excluded.decision, updated_at=excluded.updated_at, note=excluded.note,
+        location=excluded.location, fingerprint=excluded.fingerprint, provenance=excluded.provenance,
+        position=excluded.position, relevance_reviewed=excluded.relevance_reviewed""", row)
+    return table, keys, prior, row
+
+
+def review_at(db, person, change_id, target, status, provenance):
+    if status not in REVIEW_STATES:
+        raise ValueError("Choose a valid evidence review status.")
+    table, keys = "evidence_reviews", (change_id, target.id)
+    prior = _state_row(db, table, person, keys)
+    row = (person, *keys, status, target.fingerprint, provenance, now(), 1)
+    db.execute("""INSERT INTO evidence_reviews VALUES (?,?,?,?,?,?,?,?)
+        ON CONFLICT(person,change_id,target_id) DO UPDATE SET status=excluded.status,
+        fingerprint=excluded.fingerprint,provenance=excluded.provenance,updated_at=excluded.updated_at,
+        relevance_reviewed=excluded.relevance_reviewed""", row)
+    return table, keys, prior, row
+
+
+def save_review_action(db, person, change_id, target_id, categories=(), *, decision="confirmed",
+                       note=None, location=None, position=None, status=None, expected=None, new_category=""):
     with db:
         db.execute("BEGIN IMMEDIATE")
         target = target_for(db, change_id, target_id)
-        entry = db.execute("SELECT archived FROM evidence_categories WHERE key=?", (category,)).fetchone()
-        prior = db.execute(
-            "SELECT 1 FROM evidence_annotations WHERE person=? AND change_id=? AND target_id=? AND category_key=?",
-            (person, change_id, target_id, category),
-        ).fetchone()
-        if not entry or (entry[0] and not prior):
-            raise ValueError("Select an active category.")
-        db.execute("""INSERT INTO evidence_annotations VALUES (?,?,?,?,?,?,?,?,?,?)
-            ON CONFLICT(person,change_id,target_id,category_key) DO UPDATE SET
-            decision=excluded.decision, updated_at=excluded.updated_at, note=excluded.note,
-            location=excluded.location, fingerprint=excluded.fingerprint, provenance=excluded.provenance""",
-            (person, change_id, target_id, category, decision, now(), note, location,
-             target.fingerprint, human_provenance(db)))
+        if expected is not None and expected != target.fingerprint:
+            raise ValueError("Source evidence changed. Reload it before saving.")
+        if new_category.strip():
+            categories = [*categories, _save_category(db, new_category)]
+        provenance = human_provenance(db)
+        changes = [
+            annotation_at(db, person, change_id, target, key, decision, provenance,
+                          note=note, location=location, position=position)
+            for key in dict.fromkeys(categories)
+        ]
+        if status:
+            changes.append(review_at(db, person, change_id, target, status, provenance))
+        remember(db, person, changes)
+
+
+def set_annotation(db, person, change_id, target_id, category, decision, *, note="", location="", position=""):
+    save_review_action(db, person, change_id, target_id, [category], decision=decision,
+                       note=note, location=location, position=position)
 
 
 def set_review(db, person, change_id, target_id, status):
-    if status not in REVIEW_STATES:
-        raise ValueError("Choose a valid evidence review status.")
-    with db:
-        db.execute("BEGIN IMMEDIATE")
-        target = target_for(db, change_id, target_id)
-        db.execute("""INSERT INTO evidence_reviews VALUES (?,?,?,?,?,?,?)
-            ON CONFLICT(person,change_id,target_id) DO UPDATE SET status=excluded.status,
-            fingerprint=excluded.fingerprint,provenance=excluded.provenance,updated_at=excluded.updated_at""",
-            (person, change_id, target_id, status, target.fingerprint, human_provenance(db), now()))
+    save_review_action(db, person, change_id, target_id, status=status)
 
 
 def mark_irrelevant(db, person, change_id, target_id):
@@ -247,19 +353,34 @@ def annotations_for_change(db, person, change_id, registry):
         yield decision
 
 
+def current_decisions(target, decisions):
+    return [item for item in decisions
+            if item["fingerprint"] == target.fingerprint and item.get("relevance_reviewed", 0)
+            and item["decision"] != "unreviewed"]
+
+
 def review_summary(target, decisions, review):
     if not decisions and not review:
         return "unreviewed", False
     fingerprint = target.fingerprint
-    stale = any(item["fingerprint"] != fingerprint for item in decisions)
-    stale = stale or bool(review and review["fingerprint"] != fingerprint)
+    current_review = review and review["fingerprint"] == fingerprint and (
+        review.get("relevance_reviewed", 0) or review["status"] == "irrelevant"
+    )
+    reopened = current_review and review["status"] == "complete" and any(
+        item["fingerprint"] == fingerprint and item["decision"] == "unreviewed"
+        and parse_date(item["updated_at"]) > parse_date(review["updated_at"]) for item in decisions
+    )
+    stale = bool(review and not current_review) or any(
+        (item["fingerprint"] != fingerprint or not item.get("relevance_reviewed", 0))
+        and item["decision"] != "unreviewed" for item in decisions
+    )
+    if current_review and not reopened and review["status"] in {"complete", "irrelevant"}:
+        return review["status"], False
     if stale:
-        status = "partial"
-    elif review and review["status"] != "unreviewed":
-        status = review["status"]
-    else:
-        status = "partial" if any(item["decision"] != "unreviewed" for item in decisions) else "unreviewed"
-    return status, stale
+        return "partial", True
+    if current_review and review["status"] == "partial":
+        return "partial", False
+    return ("partial" if current_decisions(target, decisions) else "unreviewed"), False
 
 
 def change_reviews(db, person, change_id):
@@ -340,6 +461,9 @@ def validate_registry(db):
 
 
 def import_decision(db, kind, item, person):
+    item = {**item, "relevance_reviewed": item.get("relevance_reviewed", 0)}
+    if item["relevance_reviewed"] not in (0, 1):
+        raise ValueError("Invalid relevance review marker.")
     for field in ("change_id", "target_id", "fingerprint"):
         value = item[field]
         if field == "fingerprint" and value is None:
@@ -350,8 +474,9 @@ def import_decision(db, kind, item, person):
         raise ValueError("Invalid annotation provenance.")
     updated = parse_date(item["updated_at"])
     if kind == "annotation":
+        item = {**item, "position": item.get("position", "")}
         table, fields = "evidence_annotations", DECISION_FIELDS
-        if (item["decision"] not in DECISIONS
+        if (item["decision"] not in DECISIONS or item["position"] not in POSITION_VALUES
                 or not all(isinstance(item[field], str) for field in ("note", "location"))
                 or not db.execute("SELECT 1 FROM evidence_categories WHERE key=?", (item["category_key"],)).fetchone()):
             raise ValueError("Invalid category decision.")

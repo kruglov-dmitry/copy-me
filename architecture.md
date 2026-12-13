@@ -84,3 +84,34 @@ three. As a limited corpus check, 8 of 13 items containing an explicit testing
 cue ranked Testability in the first three. The cue is a weak proxy for
 Testability, and there were no human-confirmed labels in this sample for
 estimating corpus precision or recall.
+
+## Stage 3.1 review and evaluation
+
+Category relevance and optional participant position are independent. The
+migration preserves original decisions, flags earlier relevance judgments for
+review, and updates only untouched starter category entries. Re-review
+supersedes the current decision and records its previous value in the local
+undo journal. Imports and exports retain current judgments and position.
+The review cursor and undo journal are local workspace state.
+
+Profile views resolve configured and imported aliases against comment
+authors, PR authors, and commit authors. Other participants can be visible
+inside an involved change without being attributed to the target engineer.
+The embeddings remain profile-independent. Diff hunks derive their IDs from
+the file, section, surrounding context, and occurrence. Line shifts alone
+preserve the ID. Replacing the framing context, moving the file, or losing
+provider patch data can make the old hunk unavailable while retaining its
+annotations. Parsed hunk line counts and available provider totals expose
+some incomplete patches. A span of stored provider text is never proof that
+the full diff was collected.
+
+The evaluator uses matched PR-level train and held-out splits and includes
+common-target comparisons. On 130 sampled collected changes with 26 held out,
+the original representation indexed 1,479 targets in 48.58 seconds. The
+new representation indexed 3,883 targets in 72.53 seconds after reusing
+1,253 existing vectors. Ranking took 0.21 and 0.22 seconds, respectively.
+Peak process RSS was approximately 427 MiB. On the 202 shared held-out
+targets, the uncategorized counts were 78 and 160. The new representation
+also covered 249 held-out hunks. Neither representation generated an automatic
+label at 0.76. The sample had zero human judgments or review sessions, so
+precision, recall, top-k quality, and annotation throughput were unavailable.

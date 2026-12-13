@@ -39,6 +39,7 @@ class AnnotationStoreTests(unittest.TestCase):
                     self.assertEqual(annotations[0]["decision"], "rejected")
                     self.assertEqual(annotations[0]["target_id"], target)
                     self.assertEqual(annotations[0]["provenance"], "human:legacy")
+                    self.assertEqual(annotations[0]["relevance_reviewed"], 0)
                     self.assertEqual(db.execute("SELECT id FROM observations").fetchall(), [("obs",)])
                     self.assertEqual(len(list(store.categories(db))), 29)
 

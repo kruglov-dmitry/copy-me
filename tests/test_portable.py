@@ -1,5 +1,6 @@
 """Fixture-backed install, collect, transfer and refresh checks."""
 
+from contextlib import closing
 import gzip
 import json
 import os
@@ -21,7 +22,7 @@ class PortableWorkflow(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             path = Path(work) / "legacy.sqlite3"
             payload = json.dumps({"pull": {"number": 2, "base": {"repo": {"id": 8}}}})
-            with sqlite3.connect(path) as old:
+            with closing(sqlite3.connect(path)) as old, old:
                 old.execute("CREATE TABLE pulls(repository TEXT,number INTEGER,payload TEXT,"
                             "PRIMARY KEY(repository,number))")
                 old.execute("INSERT INTO pulls VALUES (?,?,?)", ("acme/legacy", 2, payload))
@@ -98,7 +99,7 @@ class PortableWorkflow(unittest.TestCase):
 
             first = json.loads(execute("empty", "import", evidence, "--person", "engineer"))
             self.assertEqual(first["new"], 2)
-            with sqlite3.connect(environments["empty"] / "evidence.sqlite3") as db:
+            with closing(sqlite3.connect(environments["empty"] / "evidence.sqlite3")) as db, db:
                 saved = json.loads(db.execute("SELECT payload FROM changes").fetchone()[0])
                 self.assertEqual(saved["approval_state"]["approved_by"][0]["user"]["username"], "work-user")
             execute("empty", "refresh", "engineer", "--output", "out")
@@ -121,7 +122,7 @@ class PortableWorkflow(unittest.TestCase):
             execute("github", "import", observations, "--person", "engineer")
             execute("github", "refresh", "engineer", "--output", "out", "--skills")
             directory = environments["github"]
-            with sqlite3.connect(directory / "evidence.sqlite3") as db:
+            with closing(sqlite3.connect(directory / "evidence.sqlite3")) as db, db:
                 rows = db.execute("SELECT id,provider,number FROM changes ORDER BY provider").fetchall()
                 self.assertEqual([row[1:] for row in rows], [("github", 1), ("gitlab", 1)])
                 self.assertEqual(len({row[0] for row in rows}), 2)
@@ -164,7 +165,7 @@ class PortableWorkflow(unittest.TestCase):
             self.assertIn("## Removed", (directory / "out/changelog.md").read_text())
 
             # Simulate an interrupted refresh from before observations were checkpointed.
-            with sqlite3.connect(directory / "evidence.sqlite3") as db:
+            with closing(sqlite3.connect(directory / "evidence.sqlite3")) as db, db:
                 db.execute("DELETE FROM observations")
                 db.execute("DELETE FROM analyzed_contexts")
                 responses = db.execute("SELECT fingerprint, payload FROM model_cache").fetchall()
@@ -180,7 +181,7 @@ class PortableWorkflow(unittest.TestCase):
             self.assertIn("1 / 2 PR contexts analyzed · 1 pending · 2 repositories · 1 observation", preview)
             self.assertTrue((directory / "preview/principles/principle-1.html").is_file())
             self.assertEqual(calls("github"), [*previous_calls, "synthesis"])
-            with sqlite3.connect(directory / "evidence.sqlite3") as db:
+            with closing(sqlite3.connect(directory / "evidence.sqlite3")) as db, db:
                 self.assertEqual(db.execute("SELECT count(*) FROM analyzed_contexts").fetchone()[0], 1)
                 self.assertEqual(db.execute("SELECT count(*) FROM observations").fetchone()[0], 1)
 

@@ -258,6 +258,8 @@ def main(argv=None):
     collection.add_argument("--person", help="Limit local collection to this person's author emails")
     annotation = commands.add_parser("annotate", help="Browse and annotate collected evidence locally")
     annotation.add_argument("person", help="Profile key under people")
+    annotation.add_argument("--review-plan", type=Path, help="Restrict browsing to a semantic evaluation report")
+    annotation.add_argument("--review-split", choices=("held-out", "training"), default="held-out")
     semantics = commands.add_parser("semantic", help="Index evidence and rank categories with a local model")
     semantic_commands = semantics.add_subparsers(dest="semantic_command", required=True)
     indexing = semantic_commands.add_parser("index", help="Generate or update evidence embeddings")
@@ -267,6 +269,13 @@ def main(argv=None):
     suggesting.add_argument("person", help="Profile key under people")
     semantic_status = semantic_commands.add_parser("status", help="Report index coverage and latest rankings")
     semantic_status.add_argument("person", help="Profile key under people")
+    evaluating = semantic_commands.add_parser("evaluate", help="Compare local representations on held-out PRs")
+    evaluating.add_argument("person", help="Profile key under people")
+    evaluating.add_argument("--limit-changes", type=positive, default=250)
+    evaluating.add_argument("--seed", type=int, default=72)
+    evaluating.add_argument("--top-k", type=positive, default=3)
+    evaluating.add_argument("--minimum-judgments", type=positive, default=10)
+    evaluating.add_argument("--cached-only", action="store_true", help="Evaluate only vectors already in the index")
     analysis = commands.add_parser("analyze", help="Extract and consolidate observations")
     analysis.add_argument("person")
     analysis.add_argument("--limit", type=positive, default=75)
@@ -325,9 +334,19 @@ def main(argv=None):
         database_path = args.config.parent / config.get("database", "evidence.sqlite3")
         if args.command == "annotate":
             from .annotations import run
+            from .annotation_store import DIGEST
 
             person_config(config, args.person)
-            run(database_path, args.person, config=config, config_directory=args.config.parent)
+            selection = None
+            if args.review_plan:
+                report = json.loads(args.review_plan.read_text(encoding="utf-8"))
+                plan = report.get("review_plan") if isinstance(report, dict) else None
+                selection = plan.get(args.review_split) if isinstance(plan, dict) else None
+                if (not isinstance(selection, list) or report.get("person") != args.person
+                        or any(not isinstance(key, str) or not DIGEST.fullmatch(key) for key in selection)):
+                    raise ValueError("Select an evaluation report and split for this profile.")
+                selection = set(selection)
+            run(database_path, args.person, config=config, config_directory=args.config.parent, selection=selection)
             return 0
         with closing(connect(database_path)) as database:
             if args.command == "semantic":
@@ -341,6 +360,12 @@ def main(argv=None):
                         person_config(config, args.person)
                         if args.semantic_command == "suggest":
                             result = semantic.classify(database, args.person, encoder, semantic.thresholds(config))
+                        elif args.semantic_command == "evaluate":
+                            from .semantic_evaluation import evaluate
+
+                            result = evaluate(database, args.person, encoder, semantic.thresholds(config),
+                                              limit=args.limit_changes, seed=args.seed, k=args.top_k,
+                                              minimum=args.minimum_judgments, build_index=not args.cached_only)
                         else:
                             result = semantic.status(database, args.person, encoder)
                 except KeyboardInterrupt:

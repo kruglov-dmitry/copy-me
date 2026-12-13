@@ -2,6 +2,7 @@
 
 from contextlib import closing
 from hmac import compare_digest
+from itertools import islice
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import re
@@ -9,10 +10,11 @@ from secrets import token_urlsafe
 import sqlite3
 from urllib.parse import parse_qs, urlencode, urlsplit
 
-from . import annotation_store as store, semantic, semantic_ui
+from . import annotation_store as store, review_workspace as workspace, semantic, semantic_ui
 from .dashboard import ASSETS, github_link, page, render_comment, text
 from .evidence import connect
-from .records import comment_id
+from .evidence_targets import Attribution, patch_availability
+from .records import comment_id, saved_identities
 
 
 COMMENT_GROUPS = {"inline": "Inline comment", "reviews": "Review", "discussion": "Discussion comment"}
@@ -22,6 +24,7 @@ REVIEW_LABELS = {
 }
 PAGE_SIZE = 30
 ASSET_FILES = {
+    "/assets/annotation.js": ("annotation.js", "text/javascript; charset=utf-8"),
     "/assets/profile.css": ("profile.css", "text/css; charset=utf-8"),
     "/assets/fonts/pixelify-sans.ttf": ("fonts/pixelify-sans.ttf", "font/ttf"),
 }
@@ -40,42 +43,57 @@ def workspace_page(title, intro, content):
     return page(title, intro, content, site_label="Evidence annotations")
 
 
-def index_page(db, person, query, offset):
-    rows = db.execute(
-        """SELECT id,provider,host,repository,number,json_extract(payload,'$.pull.title')
-           FROM changes
-           WHERE instr(lower(host || '/' || repository || ' #' || number || ' ' ||
-                             coalesce(json_extract(payload,'$.pull.title'), '')), lower(?)) > 0
-           ORDER BY coalesce(updated_at, '') DESC, id LIMIT ? OFFSET ?""",
-        (query, PAGE_SIZE + 1, offset),
-    ).fetchall()
-    results = []
-    for identifier, provider, host, repository, number, title in rows[:PAGE_SIZE]:
-        kind = "MR" if provider == "gitlab" else "PR"
-        results.append(
-            f'<li><a href="/changes/{identifier}">{text(title or "Untitled change")}</a>'
-            f'<small>{text(host)}/{text(repository)} · {kind} #{number}</small></li>'
-        )
-    navigation = []
-    if offset:
-        previous = urlencode({"q": query, "offset": max(0, offset - PAGE_SIZE)})
-        navigation.append(f'<a href="/?{text(previous)}">Previous</a>')
-    if len(rows) > PAGE_SIZE:
-        following = urlencode({"q": query, "offset": offset + PAGE_SIZE})
-        navigation.append(f'<a href="/?{text(following)}">Next</a>')
-    entries = f'<ul class="annotation-results">{"".join(results)}</ul>' if results else "<p>No matching changes.</p>"
+def index_page(db, person, configuration, filters, boundary, token, selection=None):
+    registry = {entry["key"]: entry["label"] for entry in store.categories(db) if not entry["merged_into"]}
+    results = list(islice(workspace.browse(db, person, configuration, filters, boundary=boundary,
+                                          selection=selection), PAGE_SIZE + 1))
+    items = []
+    for change, target, label, kind, status, attribution in results[:PAGE_SIZE]:
+        link = workspace.location(change, target)
+        items.append(f'<li><a href="{text(link)}">{text(label)}</a>'
+                     f'<small>{text(workspace.KINDS.get(kind, kind))} · {text(workspace.STATUSES.get(status, status))}'
+                     f' · {text(attribution)}</small></li>')
+    entries = f'<ul class="annotation-results">{"".join(items)}</ul>' if items else "<p>No matching changes or evidence.</p>"
+    following = ""
+    if len(results) > PAGE_SIZE:
+        after = urlencode({"after": ":".join(results[PAGE_SIZE - 1][:2])})
+        following = f'<p><a href="/?{text(after)}">Next page</a> · <a href="/">First page</a></p>'
+    last = db.execute("SELECT change_id,target_id FROM annotation_workspace WHERE person=?", (person,)).fetchone()
+    resume = (
+        f' · <a href="{text(workspace.location(*last))}">Resume review</a>'
+        if last and all(last) and (selection is None or last[0] in selection) else ""
+    )
+    suggestions_link = (' · <a href="/suggestions">Review machine suggestions</a>' if selection is None else "")
+    plan = f"<p>Evaluation review · {len(selection)} changes in this split</p>" if selection is not None else ""
+    unavailable = 0
+    if filters.get("status") == "rereview":
+        unavailable = db.execute("""SELECT count(*) FROM (
+            SELECT change_id,target_id FROM evidence_annotations WHERE person=?
+            UNION SELECT change_id,target_id FROM evidence_reviews WHERE person=?
+        ) refs LEFT JOIN changes c ON c.id=refs.change_id WHERE c.id IS NULL""", (person, person)).fetchone()[0]
+    missing = f'<p>{unavailable} reviewed targets belong to changes unavailable in this database.</p>' if unavailable else ""
     return workspace_page(
         "Collected evidence", f'<p class="breadcrumb">Profile · {text(person)}</p>',
-        '<p><a href="/categories">Manage categories</a> · <a href="/suggestions">Review machine suggestions</a></p>'
-        '<form class="annotation-form" action="/" method="get">'
-        f'<label>Repository, change number, or title <input name="q" value="{text(query)}"></label>'
-        f'<button>Search</button></form>{entries}<nav>{" · ".join(navigation)}</nav>',
+        f'<p><a href="/categories">Manage categories</a>{suggestions_link}'
+        '<span> · </span><a href="/?filter=1&amp;scope=profile&amp;status=rereview">Needs re-review</a>'
+        f'{resume}</p>{plan}<p>{text(workspace.stats(db, person))}</p>'
+        '<form class="annotation-form" action="/" method="get"><input type="hidden" name="filter" value="1">'
+        f'<label>Search discussions and diffs <input name="q" value="{text(filters.get("q"))}"></label>'
+        f'<label>Scope {workspace.select("scope", {"profile": "Target profile", "all": "All collected evidence"}, filters.get("scope"))}</label>'
+        f'<label>Evidence type {workspace.select("kind", workspace.KINDS, filters.get("kind"), placeholder="All types")}</label>'
+        f'<label>Review status {workspace.select("status", workspace.STATUSES, filters.get("status"), placeholder="All review states")}</label>'
+        f'<label>Confirmed category {workspace.select("category", registry, filters.get("category"), placeholder="All categories")}</label>'
+        f'<button>Apply filters</button></form>{missing}{entries}{following}'
+        f'<form class="annotation-form" action="/review/undo" method="post"><input type="hidden" name="token" value="{token}">'
+        '<button>Undo last review action</button></form>',
     )
 
 
-def detail_page(db, person, change_id, change, token):
+def detail_page(db, person, change_id, change, token, *, configuration=None, focus=None, filters=None, selection=None):
     provider, host, repository, number, payload = change
     pull = payload["pull"]
+    attribution = Attribution(provider, host, payload, saved_identities(db, person, configuration or {}))
+    filters = filters or {"scope": "profile"}
     kind = "MR" if provider == "gitlab" else "PR"
     registry = list(store.categories(db))
     targets = {target.id: target for target in store.evidence_targets(change_id, payload)}
@@ -83,71 +101,130 @@ def detail_page(db, person, change_id, change, token):
     for item in store.get_annotations(db, person, change_id):
         decisions.setdefault(item["target_id"], []).append(item)
     reviews = store.change_reviews(db, person, change_id)
-    suggestions = semantic_ui.detail_suggestions(db, person, change_id, targets, token, decisions)
+    focused = focus if focus in targets else change_id
+    suggestions = semantic_ui.detail_suggestions(
+        db, person, change_id, {focused: targets[focused]} if focus in targets else targets, token, decisions,
+    ) if selection is None else {}
+    previous = workspace.next_target(db, person, configuration, filters, change_id, focused,
+                                     reverse=True, selection=selection)
+    following = workspace.next_target(db, person, configuration, filters, change_id, focused, selection=selection)
+    navigation = [
+        f'<a href="{text(workspace.location(*item[:2]))}">{label}</a>'
+        for item, label in ((previous, "Previous evidence"), (following, "Next evidence")) if item
+    ]
+    completed = sum(store.review_summary(item, decisions.get(item.id, []), reviews.get(item.id))[0]
+                    in {"complete", "irrelevant"} for item in targets.values())
+    nav = ('<nav class="annotation-navigation">' + " · ".join(navigation) + '</nav>'
+           f'<p>{completed}/{len(targets)} items reviewed in this change</p>'
+           f'<form class="annotation-form" action="/review/undo" method="post">'
+           f'<input type="hidden" name="token" value="{token}"><button>Undo last review action</button></form>')
 
     def form(target):
         items = decisions.get(target.id, [])
         status, stale = store.review_summary(target, items, reviews.get(target.id))
+        existing = []
+        for item in items:
+            changed = " · source changed or unverified" if item["fingerprint"] != target.fingerprint else ""
+            if not item["relevance_reviewed"]:
+                changed += " · relevance decision needs review"
+            location = f'<p>Source location · {text(item["location"])}</p>' if item["location"] else ""
+            note = f'<p>{text(item["note"])}</p>' if item["note"] else ""
+            decision = "not yet reviewed" if item["decision"] == "unreviewed" else item["decision"]
+            position = f' · position: {text(item["position"])}' if item["position"] else ""
+            existing.append(f'<li>{text(item["label"])} · {decision}{position}{changed}{location}{note}</li>')
+        labels = f'<ul class="annotation-decisions">{"".join(existing)}</ul>' if existing else ""
+        if focus in targets and target.id != focused:
+            label = "Needs re-review" if stale else REVIEW_LABELS[status]
+            return (f'<p class="attribution">{text(attribution.label(target))}</p>{labels}'
+                    f'<p>{label} · <a href="{text(workspace.location(change_id, target.id))}">Review this evidence</a></p>')
         assigned = {item["category_key"] for item in items}
-        options = '<option value="">Select category</option>' + "".join(
-            f'<option value="{text(entry["key"])}">{text(entry["label"])}</option>'
+        options = "".join(
+            f'<label data-category-option><input type="checkbox" name="category" value="{text(entry["key"])}">'
+            f'{text(entry["label"])}</label>'
             for entry in registry if not entry["archived"] or entry["key"] in assigned
         )
         statuses = "".join(
             f'<option value="{state}"{" selected" if state == status else ""}>{label}</option>'
             for state, label in REVIEW_LABELS.items()
         )
-        existing = []
-        for item in items:
-            changed = " · source changed or unverified" if item["fingerprint"] != target.fingerprint else ""
-            location = f'<p>Source location · {text(item["location"])}</p>' if item["location"] else ""
-            note = f'<p>{text(item["note"])}</p>' if item["note"] else ""
-            decision = "not yet reviewed" if item["decision"] == "unreviewed" else item["decision"]
-            existing.append(f'<li>{text(item["label"])} · {decision}{changed}{location}{note}</li>')
-        labels = f'<ul class="annotation-decisions">{"".join(existing)}</ul>' if existing else ""
         hidden = (f'<input type="hidden" name="token" value="{token}">'
-                  f'<input type="hidden" name="target" value="{target.id}">')
+                  f'<input type="hidden" name="target" value="{target.id}">'
+                  f'<input type="hidden" name="fingerprint" value="{target.fingerprint}">')
         action = f'/changes/{change_id}'
         warning = " · source changed or unverified" if stale else ""
+        expanded = " open" if focus == target.id else ""
         return (
+            f'<p class="attribution">{text(attribution.label(target))}</p>'
             f'<p>Review · {REVIEW_LABELS[status]}{warning}</p>{labels}{suggestions.get(target.id, "")}'
-            '<details><summary>Annotate</summary>'
+            f'<details{expanded}><summary>Annotate</summary>'
             f'<form class="annotation-form" action="{action}" method="post">{hidden}'
-            f'<label>Category <select name="category" required>{options}</select></label>'
+            '<label>Find categories <input type="search" data-category-search></label>'
+            f'<fieldset class="annotation-category-options"><legend>Categories</legend>{options}</fieldset>'
+            '<label>New category <input name="new_category" maxlength="80"></label>'
             '<label>Notes <textarea name="note" rows="2"></textarea></label>'
-            '<label>Source location <input name="location" placeholder="e.g. retry.py, new lines 34–40"></label>'
+            '<label>Source location <input name="location" placeholder="e.g. new lines 34–40"></label>'
+            '<label>Position <select name="position"><option value="">Unspecified</option>'
+            '<option value="supports">Supports</option><option value="challenges">Challenges</option>'
+            '<option value="mixed">Mixed</option></select></label>'
             '<div class="annotation-actions">'
-            '<button name="decision" value="confirmed">Confirm</button>'
-            '<button name="decision" value="rejected">Reject</button>'
+            '<button name="decision" value="confirmed">Confirm relevance</button>'
+            '<button name="decision" value="rejected">Reject relevance</button>'
             '<button name="decision" value="unreviewed">Mark unreviewed</button>'
+            '<button name="decision" value="continue">Confirm and continue</button>'
             '</div></form>'
             f'<form class="annotation-form" action="{action}" method="post">{hidden}'
             f'<label>Evidence review <select name="review">{statuses}</select></label>'
-            '<button>Save review</button></form></details>'
+            '<button>Save review</button><button name="move" value="skip">Skip</button>'
+            '<button name="move" value="irrelevant">Mark irrelevant and continue</button></form></details>'
         )
 
+
     threads = []
+    hunk_discussions = {}
     for index, target in enumerate((item for item in targets.values() if item.kind == "thread"), 1):
         comments = []
         for group, record in target.source:
             identifier = comment_id(change_id, group, record["id"])
+            related = workspace.related_hunks(record, targets)
+            for diff in related:
+                hunk_discussions.setdefault(diff, []).append(identifier)
+            links = ("<p>Related patch · " + " · ".join(
+                f'<a href="#evidence-{diff}">{text(targets[diff].source["filename"])}</a>' for diff in related
+            ) + "</p>") if related else ""
+            highlight = " target-contribution" if attribution.is_target(record) else ""
             comments.append(
-                f'<section class="panel" id="evidence-{identifier}">'
+                f'<section class="panel{highlight}" id="evidence-{identifier}">'
                 f'{render_comment(record, COMMENT_GROUPS[group], source_label="Open original comment")}'
-                f'{form(targets[identifier])}</section>'
+                f'{links}{form(targets[identifier])}</section>'
             )
         threads.append(f'<section class="panel" id="evidence-{target.id}"><h3>Thread {index}</h3>'
                        f'{form(target)}{"".join(comments)}</section>')
     patches = []
+    hunks_by_file = {}
+    for target in targets.values():
+        if target.kind == "hunk":
+            hunks_by_file.setdefault(target.source["file_id"], []).append(target)
     for target in (item for item in targets.values() if item.kind == "file"):
         item = target.source
         name, old_name = item["filename"], item.get("previous_filename")
         title = f"{old_name} → {name}" if old_name and old_name != name else name
-        patch = item.get("patch")
+        hunks = hunks_by_file.get(target.id, [])
+        availability = patch_availability(item, [hunk.source for hunk in hunks])
+        sections = []
+        for hunk in hunks:
+            links = " · ".join(f'<a href="#evidence-{comment}">Related comment {index}</a>'
+                               for index, comment in enumerate(hunk_discussions.get(hunk.id, []), 1))
+            sections.append(f'<section class="panel" id="evidence-{hunk.id}">'
+                            f'<h4><code>{text(hunk.source["header"])}</code></h4>'
+                            f'{workspace.render_diff(hunk.source)}{links}{form(hunk)}</section>')
+        raw = ""
+        if not hunks and item.get("patch"):
+            raw = f'<pre>{text(item["patch"])}</pre>'
+        links = " · ".join(f'<a href="#evidence-{comment}">Related comment {index}</a>'
+                           for index, comment in enumerate(hunk_discussions.get(target.id, []), 1))
         patches.append(
             f'<section class="panel" id="evidence-{target.id}"><h3>{text(title)}</h3>'
-            f'{form(target)}<details><summary>Show diff</summary>'
-            f'<pre>{text(patch or "No diff recorded for this file.")}</pre></details></section>'
+            f'<p>{text(availability)}</p>{links}{form(target)}{raw}{"".join(sections)}</section>'
         )
     unavailable = (decisions.keys() | reviews.keys()) - targets.keys()
     orphaned = ""
@@ -162,6 +239,7 @@ def detail_page(db, person, change_id, change, token):
     return workspace_page(
         f'{kind} #{number} · {pull.get("title") or "Untitled change"}',
         f'<p class="breadcrumb"><a href="/">Collected evidence</a> · {text(host)}/{text(repository)}</p>',
+        nav + '<script src="/assets/annotation.js" defer></script>'
         f'<section class="panel" id="evidence-{change_id}"><h2>Change description</h2>'
         f'<p>{github_link(pull.get("html_url"), "Open original change")}</p>'
         f'<pre>{text(pull.get("body") or "No description recorded.")}</pre>'
@@ -171,7 +249,7 @@ def detail_page(db, person, change_id, change, token):
     )
 
 
-def categories_page(db, selected, token):
+def categories_page(db, selected, token, *, show_matches=True):
     registry = {entry["key"]: entry for entry in store.categories(db)}
     entry = registry.get(selected, {})
     items = "".join(
@@ -204,7 +282,7 @@ def categories_page(db, selected, token):
         )
     matching = (
         f'<p><a href="/categories/matches?{text(urlencode({"key": selected}))}">Find matching evidence</a></p>'
-        if entry and not entry["archived"] else ""
+        if show_matches and entry and not entry["archived"] else ""
     )
     return workspace_page(
         "Category registry", '<p class="breadcrumb"><a href="/">Collected evidence</a></p>',
@@ -220,7 +298,7 @@ def categories_page(db, selected, token):
     )
 
 
-def create_server(database, person, *, encoder=None):
+def create_server(database, person, *, encoder=None, configuration=None, selection=None):
     token = token_urlsafe(32)
 
     class EvidenceHandler(BaseHTTPRequestHandler):
@@ -236,7 +314,7 @@ def create_server(database, person, *, encoder=None):
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Content-Security-Policy",
-                             "default-src 'none'; style-src 'self'; font-src 'self'; "
+                             "default-src 'none'; style-src 'self'; font-src 'self'; script-src 'self'; "
                              "form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
             if location:
                 self.send_header("Location", location)
@@ -259,11 +337,13 @@ def create_server(database, person, *, encoder=None):
             route = urlsplit(self.path)
             if route.path == "/":
                 params = parse_qs(route.query)
-                query = params.get("q", [""])[0][:200]
-                raw_offset = params.get("offset", ["0"])[0]
-                offset = int(raw_offset) if re.fullmatch(r"[0-9]{1,9}", raw_offset) else 0
+                if "q" in params and "filter" not in params:
+                    params["filter"] = ["1"]
+                cursor = params.get("after", [""])[0].split(":")
+                boundary = tuple(cursor) if len(cursor) == 2 and all(store.DIGEST.fullmatch(part) for part in cursor) else None
                 with closing(sqlite3.connect(database)) as db:
-                    document = index_page(db, person, query, offset)
+                    filters = workspace.filters_for(db, person, params)
+                    document = index_page(db, person, configuration, filters, boundary, token, selection)
                 self.html(200, document)
                 return
             if route.path in ASSET_FILES:
@@ -273,10 +353,13 @@ def create_server(database, person, *, encoder=None):
             if route.path == "/categories":
                 selected = parse_qs(route.query).get("key", [""])[0]
                 with closing(sqlite3.connect(database)) as db:
-                    document = categories_page(db, selected, token)
+                    document = categories_page(db, selected, token, show_matches=selection is None)
                 self.html(200, document)
                 return
             if route.path in {"/suggestions", "/suggestions/similar", "/categories/matches"}:
+                if selection is not None:
+                    self.html(404, workspace_page("Evaluation review", "", '<p><a href="/">Browse the evaluation split</a></p>'))
+                    return
                 params = parse_qs(route.query)
                 try:
                     with closing(sqlite3.connect(database)) as db:
@@ -288,13 +371,16 @@ def create_server(database, person, *, encoder=None):
                             feedback = ""
                             if all(re.fullmatch(r"[0-9]{1,3}", value) for value in (saved, skipped)):
                                 feedback = f"<p>{saved} decisions saved · {skipped} already reviewed or changed.</p>"
-                            document = semantic_ui.queue(db, person, state, offset, token, feedback)
+                            identities = (None if configuration is None or params.get("scope") == ["all"]
+                                          else saved_identities(db, person, configuration))
+                            document = semantic_ui.queue(db, person, state, offset, token, feedback, identities=identities)
                             title = "Review machine suggestions"
                         elif route.path == "/suggestions/similar":
                             target = params.get("target", [""])[0]
                             run = semantic_ui.run_info(db, person)
                             model = run[0] if run else (encoder.model if encoder else None)
-                            matches = semantic.similar(db, model, target) if model else []
+                            version = run[1] if run else semantic.INPUT_VERSION
+                            matches = semantic.similar(db, model, target, version=version) if model else []
                             document = semantic_ui.matches_page(db, matches, token)
                             title = "Similar evidence"
                         else:
@@ -303,7 +389,7 @@ def create_server(database, person, *, encoder=None):
                             if not category or encoder is None:
                                 raise ValueError("Select an active category and configure a local embedding model.")
                             matches = semantic.category_matches(db, encoder, key, limit=semantic_ui.PAGE_SIZE)
-                            document = semantic_ui.matches_page(db, matches, token, category=category)
+                            document = semantic_ui.matches_page(db, matches, token, category=category, person=person)
                             title = f'Matching evidence · {category["label"]}'
                 except (OSError, ValueError) as error:
                     document, title = f'<p>{text(error)}</p>', "Semantic index unavailable"
@@ -311,10 +397,15 @@ def create_server(database, person, *, encoder=None):
                                               document))
                 return
             match = re.fullmatch(r"/changes/([0-9a-f]{64})", route.path)
-            if match:
+            if match and (selection is None or match[1] in selection):
                 with closing(sqlite3.connect(database)) as db:
                     change = get_change(db, match[1])
-                    document = detail_page(db, person, match[1], change, token) if change else None
+                    focus = parse_qs(route.query).get("focus", [""])[0]
+                    filters = workspace.filters_for(db, person, {})
+                    if change and store.DIGEST.fullmatch(focus):
+                        workspace.remember(db, person, filters, match[1], focus)
+                    document = detail_page(db, person, match[1], change, token, configuration=configuration,
+                                           focus=focus, filters=filters, selection=selection) if change else None
                 if document:
                     self.html(200, document)
                     return
@@ -324,7 +415,10 @@ def create_server(database, person, *, encoder=None):
             if not self.check_host():
                 return
             match = re.fullmatch(r"/changes/([0-9a-f]{64})", self.path)
-            if not match and self.path not in {"/categories", "/suggestions/decide"}:
+            if selection is not None and (self.path == "/suggestions/decide" or (match and match[1] not in selection)):
+                self.respond(404)
+                return
+            if not match and self.path not in {"/categories", "/suggestions/decide", "/review/undo"}:
                 self.respond(404)
                 return
             length = self.headers.get("Content-Length", "")
@@ -345,26 +439,52 @@ def create_server(database, person, *, encoder=None):
             back = self.path
             try:
                 with closing(sqlite3.connect(database)) as db:
-                    if self.path == "/suggestions/decide":
+                    if self.path == "/review/undo":
+                        undone = store.undo_review(db, person, selection=selection)
+                        back = workspace.location(*undone) if undone else "/"
+                    elif self.path == "/suggestions/decide":
                         choices = params.get("selection", [])
                         saved, skipped = semantic_ui.record_selection(db, person, choices, data.get("decision"))
                         change = data.get("return_change", "")
                         if re.fullmatch(r"[0-9a-f]{64}", change):
                             target = json.loads(choices[0])[0]
-                            back = f"/changes/{change}#evidence-{target}"
+                            back = workspace.location(change, target)
                         else:
                             back = "/suggestions?" + urlencode({
                                 "state": data.get("return_state", "suggested"), "saved": saved, "skipped": skipped,
+                                "scope": data.get("scope", "profile"),
                             })
                     elif match:
                         target = data.get("target", "")
-                        if "review" in data:
-                            store.set_review(db, person, match[1], target, data["review"])
+                        if not store.DIGEST.fullmatch(target):
+                            raise ValueError("Invalid evidence target.")
+                        move, decision = data.get("move"), data.get("decision", "")
+                        reviewed = data.get("review")
+                        categories = params.get("category", [])
+                        if move != "skip":
+                            if move == "irrelevant":
+                                reviewed = "irrelevant"
+                            if decision == "continue":
+                                reviewed, decision = "complete", "confirmed"
+                            if decision and not categories and not data.get("new_category") and not reviewed:
+                                raise ValueError("Select or enter a category.")
+                            store.save_review_action(
+                                db, person, match[1], target, categories,
+                                decision=decision or "confirmed", note=data.get("note"), location=data.get("location"),
+                                position=data.get("position"), status=reviewed, expected=data.get("fingerprint"),
+                                new_category=data.get("new_category", ""),
+                            )
+                        filters = workspace.filters_for(db, person, {})
+                        next_item = None
+                        if move or data.get("decision") == "continue":
+                            next_item = workspace.next_target(db, person, configuration, filters, match[1], target,
+                                                             selection=selection)
+                        if next_item:
+                            back = workspace.location(*next_item[:2])
+                        elif move or data.get("decision") == "continue":
+                            back = "/"
                         else:
-                            store.set_annotation(db, person, match[1], target, data.get("category", ""),
-                                                 data.get("decision", ""), note=data.get("note", ""),
-                                                 location=data.get("location", ""))
-                        back += f"#evidence-{target}"
+                            back = workspace.location(match[1], target)
                     elif data.get("action") == "merge":
                         store.merge_categories(db, data.get("key"), data.get("destination"))
                     else:
@@ -385,11 +505,12 @@ def create_server(database, person, *, encoder=None):
     return ThreadingHTTPServer(("127.0.0.1", 0), EvidenceHandler)
 
 
-def run(database, person, *, config=None, config_directory=None):
+def run(database, person, *, config=None, config_directory=None, selection=None):
     with closing(connect(database)):
         pass
     encoder = semantic.encoder_for(config, config_directory) if config is not None else None
-    with create_server(database, person, encoder=encoder) as server:
+    configuration = config.get("people", {}).get(person, {}) if config is not None else None
+    with create_server(database, person, encoder=encoder, configuration=configuration, selection=selection) as server:
         print(f"Browse evidence at http://127.0.0.1:{server.server_port}/", flush=True)
         try:
             server.serve_forever()

@@ -195,24 +195,37 @@ After collecting GitHub or GitLab evidence, start the local annotation workspace
 copy-me --config evidence.yml annotate engineer
 ```
 
-Open the loopback address printed by the command. Search by repository, change
-number, or title. Open a PR or MR to browse its description, discussion
-threads, individual comments and reviews, and stored file diffs. Annotate the
-thread for a discussion-wide decision or a file diff for implementation
-evidence, including changes with no discussion. A source location can point
-to a particular line range or hunk within that diff.
+Open the loopback address printed by the command. The workspace starts with
+changes involving the selected profile. Choose **All collected evidence** to
+browse the rest, including evidence with unknown attribution. Filter by
+evidence type, review status, or confirmed category. Search terms match
+repository and change metadata, discussion text, and stored patches.
+
+Open a change to see its description, discussion threads, individual comments,
+and file and hunk diffs. Target contributions are highlighted. File and hunk
+labels identify the surrounding change or discussion and make the limits of
+line authorship explicit. Review comments link to nearby hunks when the
+provider stored a current line position. Provider patches can be incomplete.
 
 The database starts with 28 categories. Use **Manage categories** to create,
 rename, edit, archive, or merge them. A merge unifies category filtering and
 keeps the original decisions, including disagreements. Categories are shared
 within a database and decisions are scoped to a profile.
 
-Confirm, reject, or mark each category unreviewed. You can save a note and source
-location with each decision. Labels describe concepts relevant to the evidence.
-An absent label carries no negative judgment. Evidence review is tracked
-separately as unreviewed, partial, complete, or irrelevant. The workspace
-flags decisions and reviews when the underlying source changes. The workflow
-runs without a model. Press Ctrl+C to stop the workspace.
+Confirm relevance when the evidence discusses the concept, including when a
+participant criticizes or argues against it. Reject only when the concept is
+irrelevant. An absent label carries no negative judgment. Position, notes, and
+source location are optional and separate from relevance.
+
+Select multiple categories and optionally create one inline. Use **Confirm and
+continue**, **Skip**, or **Mark irrelevant and continue** to review sequentially.
+The workspace saves your filters and last opened evidence for **Resume review**.
+**Undo last review action** restores the affected decisions, provided they have
+not changed since that action. Inline category definitions remain in the
+registry after undo. **Needs re-review** includes changed evidence, missing
+targets, and earlier judgments that predate the clarified relevance contract.
+Earlier decisions stay visible and become retrieval examples after explicit
+reconfirmation. The workspace runs without a model. Press Ctrl+C to stop it.
 
 Transfer annotations with a dedicated bundle:
 
@@ -252,7 +265,9 @@ copy-me annotate engineer
 ```
 
 Inference runs locally. The index is shared across profiles. PR descriptions,
-threads, individual comments, and stored file patches receive separate vectors.
+threads, individual comments, file patches, and diff hunks receive separate
+vectors. Thread inputs preserve speaker boundaries through local participant
+labels. Matching uses separate embeddings for category examples.
 Long inputs are tokenized into windows. Inputs with more than eight windows are
 sampled across their full length, and the index reports how many tokens were
 omitted. `--limit-changes N` provides a reproducible trial. Interrupting indexing
@@ -263,8 +278,11 @@ Run `semantic suggest` again after editing categories or reviewing examples.
 soon as the category exists. The explorer distinguishes machine labels,
 suggestions, ambiguous candidates, and uncategorized evidence. Explanation
 links show similar confirmed and rejected examples where they affect the
-ranking. Suggestions and bulk confirmation leave existing human decisions
-intact. Similarity scores are ranking signals.
+ranking. Suggestions and bulk confirmation protect current human decisions.
+Stale or explicitly unreviewed decisions remain eligible for deliberate
+review. Several categories can qualify simultaneously. The ambiguous queue
+contains results just below the display threshold. Similarity scores are
+ranking signals.
 
 Optional settings in `evidence.yml`:
 
@@ -285,6 +303,29 @@ BERT-style ONNX feature extractor and tokenizer. Use the pooling mode expected
 by the exported model. An installed local accelerator provider such as
 `CoreMLExecutionProvider` can be selected explicitly. The files' hashes and
 the input format version identify the cached vectors.
+
+### Evaluate on reviewed evidence
+
+```sh
+copy-me semantic evaluate engineer --limit-changes 250 --seed 72 --top-k 3 > evaluation.json
+copy-me annotate engineer --review-plan evaluation.json
+```
+
+The evaluator samples changes proportionally by repository and holds out
+whole PRs or MRs. It compares the original input representation with the
+current one under the same taxonomy and thresholds. It reports separate
+results for common targets, evidence types, and the added hunk targets.
+The evaluation review workspace shows the held-out split with machine
+suggestions hidden. Use **All collected evidence** in that workspace if you
+want to review sampled changes outside the selected profile. Pass
+`--review-split training` to label the training split, then repeat evaluation
+with the same seed and sample size. Confirmed and rejected human relevance
+judgments supply the reference labels.
+Unknown pairs are excluded from precision and recall. Quality metrics remain
+null until there are enough judgments. Annotation throughput is estimated
+from recorded actions within review sessions and remains null without
+usable intervals. The command can populate both vector caches. Pass
+`--cached-only` to evaluate the already indexed subset.
 
 ## Local HTML dashboard
 

@@ -1,172 +1,172 @@
 - key: kiss
   label: KISS
-  description: Prefer the simplest design that meets the current requirements.
+  description: Whether a design is as simple as the current requirements permit.
   category_group: Design
   aliases: [Keep it simple]
-  positive_examples: [Choose one direct flow where an extension mechanism adds no current value.]
-  negative_examples: [Remove required error handling to shorten a function.]
+  positive_examples: [Choose one direct flow where an extension mechanism adds no current value., "A direct flow would hide distinct failure states here, so the extra stages are warranted."]
+  negative_examples: ["A runbook documents which team receives incident pages."]
 - key: yagni
   label: YAGNI
-  description: Defer speculative capabilities until there is a concrete need.
+  description: Whether a capability is justified by a concrete need or can be deferred.
   category_group: Design
   aliases: ["You aren't gonna need it"]
-  positive_examples: ["Leave the future plugin hook out until a second integration exists."]
-  negative_examples: ["Remove an input that already has an active caller."]
+  positive_examples: ["Leave the future plugin hook out until a second integration exists.", "Build the narrow extension now because a contractual second integration is scheduled."]
+  negative_examples: ["A deployed endpoint times out on oversized requests."]
 - key: dry
   label: DRY
-  description: Keep repeated knowledge or policy in a single place.
+  description: Whether repeated code represents the same knowledge or policy and should share one definition.
   category_group: Design
   aliases: [Don't repeat yourself]
-  positive_examples: ["Put identical authorization rules in one policy used by both endpoints."]
-  negative_examples: ["Merge two methods that look similar but enforce different domain rules."]
+  positive_examples: ["Put identical authorization rules in one policy used by both endpoints.", "Resist deduplicating these similar checks because each encodes a different policy."]
+  negative_examples: ["A schema migration must preserve older client requests."]
 - key: premature-abstraction
   label: Premature abstraction
   description: Assess whether similar cases actually share a stable concept before combining them.
   category_group: Design
-  positive_examples: ["Keep two implementations separate until their common behavior is understood."]
-  negative_examples: ["Extract a generic base class before the second use case is known."]
+  positive_examples: ["Keep two implementations separate until their common behavior is understood.", "Create the abstraction now because three working implementations share the same invariant."]
+  negative_examples: ["Queue depth is plotted on the operations dashboard."]
 - key: separation-of-concerns
   label: Separation of concerns
-  description: Separate responsibilities with different reasons to change.
+  description: How responsibilities with different reasons to change are divided or combined.
   category_group: Design
   positive_examples: ["Move transport parsing out of the domain calculation."]
-  negative_examples: ["Make a business rule call the UI to collect its inputs."]
+  negative_examples: ["A parser returns an error on an empty input line."]
 - key: coupling
   label: Coupling
   description: Examine dependencies that make otherwise separate pieces change together.
   category_group: Design
   positive_examples: ["Remove the dependency on a concrete storage class so the modules can change independently."]
-  negative_examples: ["Expose database-specific types through the service boundary."]
+  negative_examples: ["Observed memory use peaks at 180 MiB during the batch."]
 - key: cohesion
   label: Cohesion
-  description: Keep closely related behavior and data together.
+  description: How closely the behavior and data grouped in one module belong together.
   category_group: Design
   positive_examples: ["Keep parsing, validating, and representing an identifier in the same module."]
-  negative_examples: ["Group unrelated methods into a miscellaneous helper module."]
+  negative_examples: ["The deployment will be rolled back if errors increase."]
 - key: readability
   label: Readability
   description: Consider how readily a maintainer can understand the code.
   category_group: Design
   positive_examples: ["Rename the boolean and replace the nested expression so the reader can follow its intent."]
-  negative_examples: ["Shorten a descriptive variable name to a single letter."]
+  negative_examples: ["The gateway returns a 429 after the configured request limit."]
 - key: explicitness
   label: Explicitness
   description: Make inputs, effects, and assumptions visible where decisions are made.
   category_group: Design
   positive_examples: ["Pass the required timezone explicitly instead of reading a hidden global default."]
-  negative_examples: ["Infer what the caller intended from unrelated ambient state."]
+  negative_examples: ["The repository gained a new maintainer last week."]
 - key: cognitive-complexity
   label: Cognitive complexity
   description: Consider the mental effort needed to follow control flow or track state.
   category_group: Design
   positive_examples: ["Use guard clauses to avoid tracking deeply nested branches and shared mutable state."]
-  negative_examples: ["Replace a straight-line operation with nested callbacks and flags."]
+  negative_examples: ["The service records p95 request latency."]
 - key: single-source-of-truth
   label: Single source of truth
   description: Identify one authoritative representation for a piece of state.
   category_group: Design
   positive_examples: ["Derive the display state from the canonical record instead of keeping a second synchronized flag."]
-  negative_examples: ["Keep two independently writable copies of the same state."]
+  negative_examples: ["A patch adds a guard for negative input values."]
 - key: backwards-compatibility
   label: Backwards compatibility
-  description: Preserve contracts that existing callers, clients, or data rely on.
+  description: Whether a change preserves or intentionally breaks contracts used by existing clients or data.
   category_group: Correctness
   aliases: [Backward compatibility]
-  positive_examples: ["Keep reading old serialized records and support the previous public field name during migration."]
-  negative_examples: ["Remove an API field that older clients still consume."]
+  positive_examples: ["Keep reading old serialized records and support the previous public field name during migration.", "Remove the old field in this version because clients explicitly opted into a breaking upgrade."]
+  negative_examples: ["The worker records how long it waited for a connection."]
 - key: edge-cases
   label: Edge cases
   description: Examine behavior for inputs or states near the boundaries of normal operation.
   category_group: Correctness
   positive_examples: ["Handle empty input, zero values, and the maximum boundary explicitly."]
-  negative_examples: ["Test only the midpoint and assume the boundary behaves identically."]
+  negative_examples: ["The reviewer asks who will own the service after launch."]
 - key: invariants
   label: Invariants
   description: State or enforce properties that must hold across operations.
   category_group: Correctness
   positive_examples: ["Enforce that every balance stays nonnegative after all updates and rollbacks."]
-  negative_examples: ["Allow the invariant to depend on callers remembering the update order."]
+  negative_examples: ["Formatting changes are split into a separate pull request."]
 - key: failure-modes
   label: Failure modes
   description: Identify how an operation can fail and what state it leaves behind.
   category_group: Correctness
   positive_examples: ["Check what remains if the second write times out and whether the operation can retry safely."]
-  negative_examples: ["Discuss the success path while ignoring partial writes."]
+  negative_examples: ["A reviewer proposes renaming a variable to make its meaning clearer."]
 - key: testability
   label: Testability
   description: Consider how reliably and directly the behavior can be verified.
   category_group: Correctness
   positive_examples: ["Inject the clock or isolate external dependencies so unit tests can exercise the behavior deterministically."]
-  negative_examples: ["Add test coverage for a bug while leaving the dependency boundaries unchanged."]
+  negative_examples: ["An operational dashboard shows queue depth by region."]
 - key: empirical-evidence
   label: Empirical evidence
   description: Use observations, measurements, or controlled experiments to support a decision.
   category_group: Reasoning
   positive_examples: [Compare measured latency under equivalent workloads before adopting a cache.]
-  negative_examples: [Treat a speed claim as established because it sounds plausible.]
+  negative_examples: ["The author changes a method name to reflect its return value."]
 - key: hypothesis-testing
   label: Hypothesis testing
   description: Form a testable explanation and choose evidence that could distinguish it from alternatives.
   category_group: Reasoning
   positive_examples: ["Predict how disabling the cache would affect latency and test that prediction under the same load."]
-  negative_examples: ["Collect unrelated measurements with no prediction to check."]
+  negative_examples: ["An on-call rotation is assigned to the platform team."]
 - key: challenge-assumptions
   label: Challenge assumptions
   description: Question premises that a proposal or diagnosis takes for granted.
   category_group: Reasoning
   positive_examples: ["Ask whether every event is actually ordered before relying on monotonic timestamps."]
-  negative_examples: ["Take a proposed precondition as fact without checking the source."]
+  negative_examples: ["The patch groups formatting changes into a separate commit."]
 - key: causal-reasoning
   label: Causal reasoning
   description: Identify a mechanism that links a change to an observed effect.
   category_group: Reasoning
   positive_examples: ["Trace how duplicate delivery reaches the second write and produces the observed inconsistent state."]
-  negative_examples: ["Assume the last deployed commit caused the incident because it preceded the alert."]
+  negative_examples: ["The team chooses a timestamp format for the log output."]
 - key: counterexamples
   label: Counterexamples
   description: Find a concrete case that invalidates a general claim.
   category_group: Reasoning
   positive_examples: ["Show an empty batch that produces a result disproving the claim that every response has a first element."]
-  negative_examples: ["Support a universal claim with only one successful example."]
+  negative_examples: ["The reviewer asks for a smaller pull request."]
 - key: incremental-delivery
   label: Incremental delivery
   description: Deliver work in independently useful or verifiable steps.
   category_group: Delivery
-  positive_examples: ["Ship the compatibility reader before writing the new format and validate each step separately."]
-  negative_examples: ["Bundle unrelated migrations and product changes into one rollout."]
+  positive_examples: ["Ship the compatibility reader before writing the new format and validate each step separately.", "Ship the reader and writer together because either half would corrupt the dataset."]
+  negative_examples: ["The function now rejects empty input."]
 - key: reversibility
   label: Reversibility
   description: Consider how a decision can be reverted and what reverting would cost.
   category_group: Delivery
   positive_examples: ["Retain the old reader so the feature can be rolled back without losing stored data."]
-  negative_examples: ["Run an irreversible data migration with no rollback plan."]
+  negative_examples: ["The method is renamed to match its purpose."]
 - key: pr-scope
   label: PR scope
   description: Keep a proposed change within a coherent and reviewable boundary.
   category_group: Delivery
   positive_examples: ["Move unrelated formatting into a separate PR, leaving only the behavior change under review."]
-  negative_examples: ["Add an unrelated refactor and configuration cleanup to a small bug fix."]
+  negative_examples: ["A competitor product reports lower request latency."]
 - key: engineering-effort
   label: Engineering effort
   description: Weigh implementation and maintenance effort against expected benefit.
   category_group: Delivery
   positive_examples: ["Compare ongoing maintenance time and implementation effort with the expected savings."]
-  negative_examples: ["Spend several weeks generalizing a workflow used once a year."]
+  negative_examples: ["A log entry contains a correlation ID."]
 - key: risk-management
   label: Risk management
   description: Assess likelihood and impact of adverse outcomes and choose mitigations.
   category_group: Delivery
   positive_examples: ["Identify the blast radius and stage the rollout behind a flag to limit impact."]
-  negative_examples: ["Treat all changes as equally risky regardless of blast radius."]
+  negative_examples: ["The helper uses a descriptive parameter name."]
 - key: ownership
   label: Ownership
   description: Clarify responsibility for decisions, maintenance, or operational follow-up.
   category_group: Delivery
   positive_examples: ["Identify who maintains the migration and which team responds to the alert."]
-  negative_examples: ["Assume someone else will own failures after release."]
+  negative_examples: ["The serializer accepts the old representation."]
 - key: observability
   label: Observability
   description: Make system behavior diagnosable through meaningful operational signals.
   category_group: Delivery
   positive_examples: ["Add structured logs and metrics that show retries, dead-letter counts, and end-to-end latency."]
-  negative_examples: ["Suppress exceptions and leave operators unable to see why requests fail."]
+  negative_examples: ["A loop replaces recursive traversal for readability."]

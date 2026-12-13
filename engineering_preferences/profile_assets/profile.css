@@ -229,3 +229,21 @@ summary { cursor: pointer; color: var(--accent); }
   .profile-with-art { min-height: 0; padding-block: .15rem .95rem; }
   .profile-header-art { display: none; }
 }
+
+.annotation-navigation { display: flex; flex-wrap: wrap; gap: .75rem; }
+.target-contribution { border-inline-start: 3px solid var(--accent); }
+.attribution { color: var(--accent-warm); font-size: .85rem; }
+[id^="evidence-"]:target { outline: 2px solid var(--accent); scroll-margin-top: 1rem; }
+.diff-scroll { overflow-x: auto; }
+.annotation-diff { width: 100%; border-collapse: collapse; text-align: left; }
+.annotation-diff th, .annotation-diff td { padding: .15rem .45rem; }
+.annotation-diff th:nth-child(-n+2), .annotation-diff td:nth-child(-n+2) {
+  width: 1%; color: var(--text-secondary); text-align: right;
+}
+.annotation-diff code { white-space: pre; }
+.diff-addition { background: #243524; }
+.diff-deletion { background: #422725; }
+.diff-metadata { color: var(--text-secondary); }
+.annotation-category-options { width: 100%; max-height: 12rem; overflow: auto; }
+.annotation-category-options label { display: inline-flex; gap: .35rem; margin-inline-end: .75rem; align-items: baseline; }
+.annotation-category-options [hidden] { display: none; }
