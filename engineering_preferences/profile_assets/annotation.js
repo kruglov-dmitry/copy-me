@@ -124,3 +124,17 @@ document.addEventListener("click", (event) => {
   event.preventDefault();
   guardNavigation(link.href, () => window.location.assign(link.href));
 });
+
+const reviewWorkspace = document.querySelector("[data-review-target]");
+if (reviewWorkspace) {
+  const evidence = reviewWorkspace.querySelector(".review-evidence");
+  const queue = reviewWorkspace.querySelector(".review-queue");
+  const preferences = reviewWorkspace.querySelector("[data-review-queue]");
+  if (matchMedia("(max-width: 900px)").matches) preferences.open = false;
+  queue.scrollTop = Number(sessionStorage.getItem("annotation-queue-scroll") || 0);
+  queue.addEventListener("scroll", () => sessionStorage.setItem("annotation-queue-scroll", queue.scrollTop));
+  const target = document.getElementById("evidence-" + reviewWorkspace.dataset.reviewTarget);
+  if (target) {
+    evidence.scrollTop = target.getBoundingClientRect().top - evidence.getBoundingClientRect().top;
+  }
+}

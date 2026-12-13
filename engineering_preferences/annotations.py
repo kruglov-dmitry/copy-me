@@ -128,8 +128,9 @@ def detail_page(db, person, change_id, change, token, *, configuration=None, foc
                                      reverse=True, selection=selection)
     following = workspace.next_target(db, person, configuration, filters, change_id, focused, selection=selection)
     navigation = [
-        f'<a href="{text(workspace.location(*item[:2]))}">{label}</a>'
-        for item, label in ((previous, "Previous evidence"), (following, "Next evidence")) if item
+        f'<a href="{text(workspace.location(*item[:2]))}" data-review-nav="{key}">{label}</a>'
+        for item, label, key in ((previous, "Previous evidence", "previous"),
+                                 (following, "Next evidence", "next")) if item
     ]
     pr_filters = {**filters, "kind": "change", "status": "", "q": "", "category": ""}
     next_pr = workspace.next_target(db, person, configuration, pr_filters, change_id, change_id, selection=selection)
@@ -148,10 +149,10 @@ def detail_page(db, person, change_id, change, token, *, configuration=None, foc
            f'<input type="hidden" name="token" value="{token}"><input type="hidden" name="target" value="{change_id}">'
            f'<input type="hidden" name="fingerprint" value="{targets[change_id].fingerprint}">'
            '<button name="move" value="inspect">Mark change inspected</button></form>'
-           f'<form class="annotation-form" action="/review/undo" method="post">'
-           f'<input type="hidden" name="token" value="{token}"><button>Undo last review action</button></form>')
+           f'<form id="review-undo" action="/review/undo" method="post">'
+           f'<input type="hidden" name="token" value="{token}"></form>')
 
-    def form(target, *, editable=True):
+    def form(target, *, editable=True, pane=False):
         items = decisions.get(target.id, [])
         status, stale = store.review_summary(target, items, reviews.get(target.id))
         conflict = store.decision_conflicts(target.fingerprint, items)
@@ -173,7 +174,7 @@ def detail_page(db, person, change_id, change, token, *, configuration=None, foc
             decision = "not yet reviewed" if item["decision"] == "unreviewed" else item["decision"]
             position = f' · position: {text(item["position"])}' if item["position"] else ""
             editor = ""
-            if editable and (focus not in targets or focus == target.id):
+            if editable and pane:
                 decision_options = workspace.select("decision", {
                     "confirmed": "Relevant", "rejected": "Irrelevant to category", "unreviewed": "Unreviewed",
                 }, item["decision"])
@@ -196,9 +197,9 @@ def detail_page(db, person, change_id, change, token, *, configuration=None, foc
         labels = f'<ul class="annotation-decisions">{"".join(existing)}</ul>' if existing else ""
         if not editable:
             return f'<p class="attribution">{text(attribution.label(target))} · reply context</p>{labels}'
-        if focus in targets and target.id != focused:
+        if not pane:
             label = "Needs re-review" if stale else REVIEW_LABELS[status]
-            return (f'<p class="attribution">{text(attribution.label(target))}</p>{labels}'
+            return (f'<p class="attribution">{text(attribution.label(target))}</p>'
                     f'<p>{label} · <a href="{text(workspace.location(change_id, target.id))}">Review this evidence</a></p>')
         assigned = {item["category_key"] for item in items}
         options = "".join(
@@ -222,12 +223,10 @@ def detail_page(db, person, change_id, change, token, *, configuration=None, foc
                 ' Unassigned categories will count as irrelevant.</p>'
                 '<button name="exhaustive" value="1">Record exhaustive review</button>'
             )
-        expanded = " open" if focus == target.id else ""
         return (
             f'<p class="attribution">{text(attribution.label(target))}</p>'
             f'<p>Review · {REVIEW_LABELS[status]}{warning}</p>{labels}{suggestions.get(target.id, "")}'
-            f'<details{expanded}><summary>Annotate</summary>'
-            f'<form class="annotation-form" data-review-form action="{action}" method="post">{hidden}'
+            f'<form id="review-categories" class="annotation-form" data-review-form action="{action}" method="post">{hidden}'
             '<label>Find categories <input type="search" data-category-search></label>'
             f'<fieldset class="annotation-category-options"><legend>Categories</legend>{options}</fieldset>'
             '<label>New category <input name="new_category" maxlength="80"></label>'
@@ -244,12 +243,10 @@ def detail_page(db, person, change_id, change, token, *, configuration=None, foc
             '<button name="decision" value="confirmed">Confirm relevance</button>'
             '<button name="decision" value="rejected">Reject relevance</button>'
             '<button name="decision" value="unreviewed">Mark unreviewed</button>'
-            '<button name="decision" value="continue">Confirm and continue</button>'
             '</div></form>'
-            f'<form class="annotation-form" data-review-form action="{action}" method="post">{hidden}'
+            f'<form id="review-disposition" class="annotation-form" data-review-form action="{action}" method="post">{hidden}'
             f'<label>Evidence review <select name="review">{statuses}</select></label>'
-            f'<button>Save review</button>{exhaustive}<button name="move" value="skip">Skip</button>'
-            '<button name="move" value="irrelevant">Mark irrelevant and continue</button></form></details>'
+            f'<button>Save review</button>{exhaustive}</form>'
         )
 
 
@@ -313,20 +310,36 @@ def detail_page(db, person, change_id, change, token, *, configuration=None, foc
         ]
         orphaned = f'<h2>Unavailable evidence</h2><ul>{"".join(retained)}</ul>'
     discussion = '<h2>Discussion threads</h2>' + "".join(threads) if threads else ""
-    return workspace_page(
-        f'{kind} #{number} · {pull.get("title") or "Untitled change"}',
-        f'<p class="breadcrumb"><a href="/">Collected evidence</a> · {text(host)}/{text(repository)}</p>',
-        nav + '<script src="/assets/annotation.js" defer></script>'
-        '<p data-save-status role="status" aria-live="polite"></p>'
-        '<dialog data-draft-guard><p>Save your changes before leaving this evidence?</p>'
-        '<form method="dialog"><button value="save">Save</button><button value="discard">Discard</button>'
-        '<button value="stay" autofocus>Stay</button></form></dialog>'
+    position = next((index + 1 for index, key in enumerate(targets) if key == focused), 1)
+    pane = form(targets[focused], pane=True)
+    workspace_body = (
+        f'<div class="review-workspace" data-review-target="{focused}">'
+        '<aside class="review-queue" aria-label="Review queue"><details data-review-queue open>'
+        '<summary>Review queue</summary><p><a href="/">Browse and filter queue</a></p>'
+        f'{nav}</details></aside>'
+        '<section class="review-evidence" aria-label="Evidence" tabindex="0">'
         f'<section class="panel" id="evidence-{change_id}"><h2>Change description</h2>'
         f'<p>{github_link(pull.get("html_url"), "Open original change")}</p>'
         f'<pre>{text(pull.get("body") or "No description recorded.")}</pre>'
         f'{form(targets[change_id])}</section>'
-        f'{discussion}'
-        f'<h2>Code diffs</h2>{"".join(patches) or "<p>No diffs recorded.</p>"}{orphaned}',
+        f'{discussion}<h2>Code diffs</h2>{"".join(patches) or "<p>No diffs recorded.</p>"}{orphaned}</section>'
+        '<aside class="review-annotation" aria-label="Annotation">'
+        f'<div class="review-editor" tabindex="0"><h2>Annotate {text(targets[focused].kind)}</h2>'
+        f'<p>Target {position} of {len(targets)} in this change</p>{pane}</div>'
+        '<div class="review-actions" aria-label="Review actions">'
+        '<p data-save-status role="status" aria-live="polite"></p>'
+        '<button form="review-categories" name="decision" value="continue">Confirm and continue</button>'
+        '<button form="review-disposition" name="move" value="skip">Defer (skip)</button>'
+        '<button form="review-disposition" name="move" value="irrelevant">Mark irrelevant</button>'
+        '<button form="review-undo">Undo last review action</button></div></aside></div>'
+    )
+    return workspace_page(
+        f'{kind} #{number} · {pull.get("title") or "Untitled change"}',
+        f'<p class="breadcrumb"><a href="/">Collected evidence</a> · {text(host)}/{text(repository)}</p>',
+        '<script src="/assets/annotation.js" defer></script>'
+        '<dialog data-draft-guard><p>Save your changes before leaving this evidence?</p>'
+        '<form method="dialog"><button value="save">Save</button><button value="discard">Discard</button>'
+        '<button value="stay" autofocus>Stay</button></form></dialog>' + workspace_body,
     )
 
 

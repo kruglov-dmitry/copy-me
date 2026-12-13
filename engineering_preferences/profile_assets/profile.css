@@ -247,3 +247,36 @@ summary { cursor: pointer; color: var(--accent); }
 .annotation-category-options { width: 100%; max-height: 12rem; overflow: auto; }
 .annotation-category-options label { display: inline-flex; gap: .35rem; margin-inline-end: .75rem; align-items: baseline; }
 .annotation-category-options [hidden] { display: none; }
+
+/* The review workspace keeps evidence and annotations independently readable. */
+.wrap:has(.review-workspace) { width: min(96%, 110rem); max-width: none; }
+.review-workspace {
+  display: grid;
+  grid-template-columns: minmax(9rem, 0.65fr) minmax(0, 3fr) minmax(17rem, 1.65fr);
+  gap: .75rem;
+  height: max(28rem, calc(100dvh - 11rem));
+}
+.review-workspace > * { min-width: 0; min-height: 0; }
+.review-queue, .review-evidence, .review-editor { overflow: auto; overscroll-behavior: contain; }
+.review-annotation { display: grid; grid-template-rows: minmax(0, 1fr) auto; }
+.review-editor { padding-inline: .5rem; }
+.review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem;
+  padding: .5rem;
+  background: var(--surface);
+  border-top: 1px solid var(--border-subtle);
+}
+.review-actions p { width: 100%; margin: 0; }
+.review-actions p:empty { display: none; }
+.review-workspace pre, .review-workspace .diff-scroll { max-width: 100%; overflow-x: auto; }
+.review-workspace textarea, .review-workspace fieldset { min-width: 0; max-width: 100%; }
+.review-workspace [tabindex]:focus-visible { outline: 2px solid var(--accent); }
+@media (max-width: 900px) {
+  .review-workspace { display: block; height: auto; }
+  .review-queue { max-height: 32dvh; }
+  .review-evidence { max-height: 52dvh; }
+  .review-editor { max-height: 65dvh; }
+  .review-actions { position: sticky; bottom: 0; z-index: 1; }
+}

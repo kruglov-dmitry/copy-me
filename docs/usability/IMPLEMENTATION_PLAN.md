@@ -17,7 +17,7 @@ Make routine evidence labeling quick and reliable enough to start the real datas
 
 | ID | Task | Outcome | Effort | Depends on | Status |
 |---|---|---|:---:|---|---|
-| P0-01 | [Persistent review workspace](tasks/p0-01.md) | Keep the evidence and annotation controls in view while reviewing long discussions. | M | — | Proposed |
+| P0-01 | [Persistent review workspace](tasks/p0-01.md) | Keep the evidence and annotation controls in view while reviewing long discussions. | M | — | Implemented |
 | P0-02 | [Reliable save and navigation feedback](tasks/p0-02.md) | Make it impossible to silently lose or overwrite a reviewer decision during navigation. | M | — | Implemented |
 | P0-03 | [Keyboard-first annotation](tasks/p0-03.md) | Allow an experienced reviewer to complete routine decisions without a mouse. | S | P0-01, P0-02 | Proposed |
 | P0-04 | [Fast category picker](tasks/p0-04.md) | Find and select the intended category with minimal searching while avoiding suggestion anchoring. | M | P0-01 | Proposed |
