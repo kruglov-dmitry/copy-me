@@ -1,7 +1,7 @@
-"""Command-line entry point."""
+"""Collect PR conversations and turn them into a local engineering profile."""
 
-import argparse
 from contextlib import closing, contextmanager
+from enum import Enum
 from importlib.metadata import PackageNotFoundError, version
 from importlib.util import find_spec
 import json
@@ -13,7 +13,11 @@ import sqlite3
 import sys
 from tempfile import NamedTemporaryFile
 from time import monotonic
+from types import SimpleNamespace
+from typing import Annotated
 
+import typer
+from typer.core import TyperGroup
 import yaml
 
 from . import dashboard, universe
@@ -29,13 +33,6 @@ from .local_git import collect_local, local_contexts
 GITHUB_REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 GITLAB_PROJECT = re.compile(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+")
 LOGIN = re.compile(r"[^\s/]+")
-
-
-def positive(value):
-    number = int(value)
-    if number < 1:
-        raise argparse.ArgumentTypeError("must be greater than zero")
-    return number
 
 
 def read_config(path):
@@ -244,82 +241,260 @@ def collection_progress(scope, kind, marker):
         print(f"{scope}: {totals()}", file=stream, flush=True)
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    installed_version = "uninstalled"
-    for distribution_name in ("copy-me-ai", "copy-me", "engineering-preferences"):
-        try:
-            installed_version = version(distribution_name)
-            break
-        except PackageNotFoundError:
-            continue
-    parser.add_argument("--version", action="version", version=f"copy-me-ai {installed_version}")
-    parser.add_argument("--config", type=Path, default=Path("evidence.yml"))
-    commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("setup", help="Configure a profile and repositories interactively")
-    collection = commands.add_parser("collect", help="Collect GitHub PR or local commit evidence")
-    collection.add_argument("--repository", help="Collect only this configured repository path")
-    collection.add_argument("--provider", choices=("github", "gitlab"))
-    collection.add_argument("--host", help="Select a configured GitLab host")
-    collection.add_argument("--max-prs", type=positive, help="Limit PRs per repository")
-    collection.add_argument("--resume", action="store_true", help="Reuse unchanged, fully collected PRs")
-    collection.add_argument("--workers", type=positive, default=1, help="Concurrent PR collectors")
-    collection.add_argument("--max-commits", type=positive, help="Limit commits per local repository")
-    collection.add_argument("--person", help="Limit local collection to this person's author emails")
-    annotation = commands.add_parser("annotate", help="Browse and annotate collected evidence locally")
-    annotation.add_argument("person", help="Profile key under people")
-    annotation.add_argument("--review-plan", type=Path, help="Restrict browsing to a semantic evaluation report")
-    annotation.add_argument("--review-split", choices=("held-out", "training"), default="held-out")
-    scan = commands.add_parser("scan-review", help="Flag collected changes eligible for a profile's routine labeling")
-    scan.add_argument("person", help="Profile key under people")
-    semantics = commands.add_parser("semantic", help="Index evidence and rank categories with a local model")
-    semantic_commands = semantics.add_subparsers(dest="semantic_command", required=True)
-    indexing = semantic_commands.add_parser("index", help="Generate or update evidence embeddings")
-    indexing.add_argument("--limit-changes", type=positive, help="Index a reproducible subset of changes")
-    indexing.add_argument("--batch-size", type=positive, default=16, help="Evidence items per committed batch")
-    suggesting = semantic_commands.add_parser("suggest", help="Rank current embeddings against the category registry")
-    suggesting.add_argument("person", help="Profile key under people")
-    semantic_status = semantic_commands.add_parser("status", help="Report index coverage and latest rankings")
-    semantic_status.add_argument("person", help="Profile key under people")
-    evaluating = semantic_commands.add_parser("evaluate", help="Compare local representations on held-out PRs")
-    evaluating.add_argument("person", help="Profile key under people")
-    evaluating.add_argument("--limit-changes", type=positive, default=250)
-    evaluating.add_argument("--seed", type=int, default=72)
-    evaluating.add_argument("--top-k", type=positive, default=3)
-    evaluating.add_argument("--minimum-judgments", type=positive, default=10)
-    evaluating.add_argument("--scope", choices=("profile", "all"), default="profile")
-    evaluating.add_argument("--review-plan", type=Path, help="Reuse a frozen split and evaluation configuration")
-    evaluating.add_argument("--cached-only", action="store_true", help="Evaluate only vectors already in the index")
-    analysis = commands.add_parser("analyze", help="Extract and consolidate observations")
-    analysis.add_argument("person")
-    analysis.add_argument("--limit", type=positive, default=75)
-    analysis.add_argument("--output", type=Path, default=Path("analysis.json"))
-    generation = commands.add_parser("generate", help="Render a Markdown profile")
-    generation.add_argument("analysis", type=Path)
-    generation.add_argument("--output", type=Path, default=Path("profile.md"))
-    generation.add_argument("--skills-dir", type=Path)
-    exporting = commands.add_parser("export", help="Write a portable dataset bundle")
-    exporting.add_argument("destination", type=Path)
-    exporting.add_argument("--mode", choices=("evidence", "observations", "annotations"), required=True)
-    exporting.add_argument("--person")
-    exporting.add_argument("--include-source-metadata", action="store_true")
-    importing = commands.add_parser("import", help="Merge a portable dataset bundle into SQLite")
-    importing.add_argument("bundle", type=Path)
-    importing.add_argument("--person", help="Map the exported person to this local person")
-    inspecting = commands.add_parser("inspect", help="Inspect a portable bundle without importing")
-    inspecting.add_argument("bundle", type=Path)
-    inspecting.add_argument("--records", action="store_true", help="Print individual records after verification")
-    refreshing = commands.add_parser("refresh", help="Synthesize and regenerate a complete profile")
-    refreshing.add_argument("person")
-    refreshing.add_argument("--output", type=Path)
-    refreshing.add_argument("--skills", action="store_true")
-    portrait = refreshing.add_mutually_exclusive_group()
-    portrait.add_argument("--avatar", type=Path, help="Use a finished avatar image as-is")
-    portrait.add_argument("--photo", type=Path, help="Redraw a local photo as a pixel-art avatar")
-    refreshing.add_argument("--no-photo-prompt", action="store_true")
-    dashboard.add_arguments(commands.add_parser("dashboard", help="Render or anonymize an HTML profile"))
-    universe.add_arguments(commands.add_parser("universe", help="Render the interactive principle map"))
-    args = parser.parse_args(argv)
+class WorkflowGroup(TyperGroup):
+    def list_commands(self, ctx):
+        return list(self.commands)
+
+
+class Provider(str, Enum):
+    github = "github"
+    gitlab = "gitlab"
+
+
+class ReviewSplit(str, Enum):
+    held_out = "held-out"
+    training = "training"
+
+
+class Scope(str, Enum):
+    profile = "profile"
+    all = "all"
+
+
+class ExportMode(str, Enum):
+    evidence = "evidence"
+    observations = "observations"
+    annotations = "annotations"
+
+
+app = typer.Typer(
+    cls=WorkflowGroup,
+    help="Turn GitHub and GitLab PR conversations into a local dashboard of your engineering principles.",
+    no_args_is_help=True,
+    add_completion=False,
+    pretty_exceptions_show_locals=False,
+    context_settings={"help_option_names": ["-h", "--help"]},
+)
+semantic_app = typer.Typer(cls=WorkflowGroup, no_args_is_help=True)
+ConfigOption = Annotated[Path | None, typer.Option(help="Read settings from this YAML file.")]
+ProfileArgument = Annotated[str, typer.Argument(help="Profile key in the configuration file.")]
+BASIC = "Basic commands"
+ADVANCED = "Advanced commands"
+
+
+def show_version(requested: bool):
+    if requested:
+        installed_version = "uninstalled"
+        for distribution_name in ("copy-me-ai", "copy-me", "engineering-preferences"):
+            try:
+                installed_version = version(distribution_name)
+                break
+            except PackageNotFoundError:
+                continue
+        typer.echo(f"copy-me-ai {installed_version}")
+        raise typer.Exit()
+
+
+@app.callback()
+def configure(
+    ctx: typer.Context,
+    config: ConfigOption = Path("evidence.yml"),
+    version: Annotated[bool, typer.Option("--version", callback=show_version, is_eager=True,
+                                         help="Show the installed version.")] = False,
+):
+    ctx.obj = config
+
+
+@app.command(help="Set up a profile and choose repositories.", rich_help_panel=BASIC)
+def setup(ctx: typer.Context):
+    dispatch(**locals())
+
+
+@app.command("collect", help="Collect pull requests, merge requests, or local commits.", rich_help_panel=BASIC)
+def collect_command(
+    ctx: typer.Context,
+    repository: Annotated[str | None, typer.Option(help="Collect one configured repository.")] = None,
+    provider: Annotated[Provider | None, typer.Option(help="Collect from this provider only.")] = None,
+    host: Annotated[str | None, typer.Option(help="Choose a configured GitLab host.")] = None,
+    max_prs: Annotated[int | None, typer.Option(min=1, help="Limit pull or merge requests per repository.")] = None,
+    resume: Annotated[bool, typer.Option("--resume", help="Reuse unchanged, fully collected requests.")] = False,
+    workers: Annotated[int, typer.Option(min=1, help="Concurrent GitHub collectors.")] = 1,
+    max_commits: Annotated[int | None, typer.Option(min=1, help="Limit commits per local repository.")] = None,
+    person: Annotated[str | None, typer.Option(help="Filter local commits by this profile's author emails.")] = None,
+):
+    dispatch(**locals())
+
+
+@app.command("analyze", help="Extract engineering principles from collected evidence.", rich_help_panel=BASIC)
+def analyze_command(
+    ctx: typer.Context,
+    person: ProfileArgument,
+    limit: Annotated[int, typer.Option(min=1, help="Maximum evidence contexts to analyze.")] = 75,
+    output: Annotated[Path, typer.Option(help="Write the analysis JSON here.")] = Path("analysis.json"),
+):
+    dispatch(**locals())
+
+
+@app.command("dashboard", help="Build or anonymize the HTML engineering dashboard.", rich_help_panel=BASIC)
+def dashboard_command(
+    ctx: typer.Context,
+    folder: Annotated[Path, typer.Option(help="Report folder.")],
+    database: Annotated[Path | None, typer.Option(help="Override the configured database.")] = None,
+    output: Annotated[Path | None, typer.Option(help="Write the HTML to a separate folder.")] = None,
+    anonymize_repos: Annotated[bool, typer.Option("--anonymize-repos", help="Replace repository names with aliases.")] = False,
+    repository: Annotated[str | None, typer.Option(help="Default repository for legacy citations.")] = None,
+    person: Annotated[str | None, typer.Option(help="Display name for the profile.")] = None,
+    analysis: Annotated[Path | None, typer.Option(help="JSON output from analyze.")] = None,
+    header_theme: Annotated[str | None, typer.Option(help="Override the profile header theme.")] = None,
+    avatar: Annotated[Path | None, typer.Option(help="Use a finished avatar image.")] = None,
+    photo: Annotated[Path | None, typer.Option(help="Redraw a local photo as a pixel-art avatar.")] = None,
+    no_photo_prompt: Annotated[bool, typer.Option("--no-photo-prompt", help="Skip the optional photo prompt.")] = False,
+    config: ConfigOption = None,
+    person_id: Annotated[str | None, typer.Option(help="Profile key in the configuration file.")] = None,
+):
+    dispatch(**locals())
+
+
+@app.command(help="Review and label collected evidence in the browser.", rich_help_panel=ADVANCED)
+def annotate(
+    ctx: typer.Context,
+    person: ProfileArgument,
+    review_plan: Annotated[Path | None, typer.Option(help="Use this frozen evaluation plan.")] = None,
+    review_split: Annotated[ReviewSplit, typer.Option(help="Choose the evaluation split.")] = ReviewSplit.held_out,
+):
+    dispatch(**locals())
+
+
+@app.command(help="Flag collected changes that qualify for review.", rich_help_panel=ADVANCED)
+def scan_review(ctx: typer.Context, person: ProfileArgument):
+    dispatch(**locals())
+
+
+app.add_typer(semantic_app, name="semantic", help="Index evidence and suggest categories locally.",
+              rich_help_panel=ADVANCED)
+
+
+@semantic_app.command(help="Generate or update local evidence embeddings.")
+def index(
+    ctx: typer.Context,
+    limit_changes: Annotated[int | None, typer.Option(min=1, help="Limit the changes indexed.")] = None,
+    batch_size: Annotated[int, typer.Option(min=1, help="Evidence items per committed batch.")] = 16,
+):
+    dispatch(**locals())
+
+
+@semantic_app.command(help="Rank categories for indexed evidence.")
+def suggest(ctx: typer.Context, person: ProfileArgument):
+    dispatch(**locals())
+
+
+@semantic_app.command(help="Show index coverage and the latest category rankings.")
+def status(ctx: typer.Context, person: ProfileArgument):
+    dispatch(**locals())
+
+
+@semantic_app.command(help="Evaluate category ranking on held-out changes.")
+def evaluate(
+    ctx: typer.Context,
+    person: ProfileArgument,
+    limit_changes: Annotated[int, typer.Option(min=1, help="Maximum changes to sample.")] = 250,
+    seed: Annotated[int, typer.Option(help="Random seed for the split.")] = 72,
+    top_k: Annotated[int, typer.Option(min=1, help="Number of ranked categories to score.")] = 3,
+    minimum_judgments: Annotated[int, typer.Option(min=1, help="Minimum human judgments required.")] = 10,
+    scope: Annotated[Scope, typer.Option(help="Evaluate profile evidence or all evidence.")] = Scope.profile,
+    review_plan: Annotated[Path | None, typer.Option(help="Reuse a frozen split and configuration.")] = None,
+    cached_only: Annotated[bool, typer.Option("--cached-only", help="Use only cached embeddings.")] = False,
+):
+    dispatch(**locals())
+
+
+@app.command(help="Render a Markdown profile from analysis JSON.", rich_help_panel=ADVANCED)
+def generate(
+    ctx: typer.Context,
+    analysis: Annotated[Path, typer.Argument(help="JSON output from analyze.")],
+    output: Annotated[Path, typer.Option(help="Write the Markdown profile here.")] = Path("profile.md"),
+    skills_dir: Annotated[Path | None, typer.Option(help="Write generated skills to this folder.")] = None,
+):
+    dispatch(**locals())
+
+
+@app.command(help="Export evidence, observations, or annotations.", rich_help_panel=ADVANCED)
+def export(
+    ctx: typer.Context,
+    destination: Annotated[Path, typer.Argument(help="Destination bundle folder.")],
+    mode: Annotated[ExportMode, typer.Option(help="Choose which records to export.")],
+    person: Annotated[str | None, typer.Option(help="Export records for this profile.")] = None,
+    include_source_metadata: Annotated[
+        bool, typer.Option("--include-source-metadata", help="Include original source metadata.")
+    ] = False,
+):
+    dispatch(**locals())
+
+
+@app.command("import", help="Merge a portable bundle into the evidence database.", rich_help_panel=ADVANCED)
+def import_command(
+    ctx: typer.Context,
+    bundle: Annotated[Path, typer.Argument(help="Portable bundle folder.")],
+    person: Annotated[str | None, typer.Option(help="Import records into this profile.")] = None,
+):
+    dispatch(**locals())
+
+
+@app.command(help="Verify a portable bundle and show its contents.", rich_help_panel=ADVANCED)
+def inspect(
+    ctx: typer.Context,
+    bundle: Annotated[Path, typer.Argument(help="Portable bundle folder.")],
+    records: Annotated[bool, typer.Option("--records", help="Print individual verified records.")] = False,
+):
+    dispatch(**locals())
+
+
+@app.command(help="Update the analysis and rebuild a complete profile.", rich_help_panel=ADVANCED)
+def refresh(
+    ctx: typer.Context,
+    person: ProfileArgument,
+    output: Annotated[Path | None, typer.Option(help="Override the profile output folder.")] = None,
+    skills: Annotated[bool, typer.Option("--skills", help="Generate skills with the profile.")] = False,
+    avatar: Annotated[Path | None, typer.Option(help="Use a finished avatar image.")] = None,
+    photo: Annotated[Path | None, typer.Option(help="Redraw a local photo as a pixel-art avatar.")] = None,
+    no_photo_prompt: Annotated[bool, typer.Option("--no-photo-prompt", help="Skip the optional photo prompt.")] = False,
+):
+    dispatch(**locals())
+
+
+@app.command("universe", help="Render the interactive Engineering Universe map.", rich_help_panel=ADVANCED)
+def universe_command(
+    ctx: typer.Context,
+    folder: Annotated[Path, typer.Option(help="Report folder.")],
+    person: Annotated[str, typer.Option(help="Name shown on the map.")],
+    database: Annotated[Path | None, typer.Option(help="Override the configured database.")] = None,
+    config: ConfigOption = None,
+    analysis: Annotated[Path | None, typer.Option(help="JSON output from analyze.")] = None,
+):
+    dispatch(**locals())
+
+
+def dispatch(ctx: typer.Context, **options):
+    # Use the callback's typed arguments. Context parameters can still hold raw strings.
+    params = {name: value.value if isinstance(value, Enum) else value for name, value in options.items()}
+    params["config"] = params.get("config") or ctx.find_root().obj
+    if params.get("avatar") is not None and params.get("photo") is not None:
+        raise typer.BadParameter("--avatar and --photo are mutually exclusive.")
+    if ctx.parent.info_name == "semantic":
+        params.update(command="semantic", semantic_command=ctx.info_name)
+    else:
+        params["command"] = ctx.info_name
+    code = run(SimpleNamespace(**params))
+    if code:
+        raise typer.Exit(code)
+
+
+def fail(message):
+    typer.echo(f"error: {message}", err=True)
+    return 1
+
+
+def run(args):
     try:
         if args.command == "setup":
             return setup_config(args.config)
@@ -487,18 +662,22 @@ def main(argv=None):
             "git": "Install Git and put it on PATH.",
         }
         if error.filename in guidance:
-            parser.exit(1, f"error: {error.filename} is unavailable. {guidance[error.filename]}\n")
-        parser.exit(1, f"error: required file or executable unavailable: {error.filename}\n")
+            return fail(f"{error.filename} is unavailable. {guidance[error.filename]}")
+        return fail(f"required file or executable unavailable: {error.filename}")
     except subprocess.CalledProcessError as error:
         adapter = error.cmd[2] if len(error.cmd) > 2 and error.cmd[1] == "-m" else ""
         if adapter in {"engineering_preferences.claude_adapter", "engineering_preferences.codex_adapter"}:
             tool = adapter.rsplit(".", 1)[-1].split("_")[0]
-            parser.exit(1, f"error: {tool} adapter failed. Check that the {tool} CLI is installed and signed in.\n")
-        parser.exit(1, f"error: {error.cmd[0]} exited with status {error.returncode}\n")
+            return fail(f"{tool} adapter failed. Check that the {tool} CLI is installed and signed in.")
+        return fail(f"{error.cmd[0]} exited with status {error.returncode}")
     except subprocess.TimeoutExpired:
-        parser.exit(1, "error: model command timed out\n")
+        return fail("model command timed out")
     except (ValueError, KeyError, TypeError, OSError, EOFError, sqlite3.Error, yaml.YAMLError) as error:
-        parser.exit(1, f"error: {error}\n")
+        return fail(error)
+
+
+def main(argv=None):
+    return app(args=argv)
 
 
 if __name__ == "__main__":
