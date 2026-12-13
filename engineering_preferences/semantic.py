@@ -20,7 +20,7 @@ RANKING_VERSION = "cosine-retrieval-v3"
 WINDOW = 192
 MAX_WINDOWS = 8
 BATCH = 16
-INSTALL_EXTRA = "Install semantic support with uv tool install 'copy-me[semantic]' or pip install 'copy-me[semantic]'."
+INSTALL_EXTRA = "Install semantic support with uv tool install 'copy-me-ai[semantic]' or pip install 'copy-me-ai[semantic]'."
 LOCAL_PROVIDERS = {"CPUExecutionProvider", "CoreMLExecutionProvider", "CUDAExecutionProvider",
                    "DmlExecutionProvider", "ROCMExecutionProvider", "OpenVINOExecutionProvider",
                    "TensorrtExecutionProvider"}

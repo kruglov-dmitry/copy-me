@@ -1,5 +1,5 @@
 [project]
-name = "copy-me"
+name = "copy-me-ai"
 version = "0.1.0"
 description = "Collect and review GitHub and GitLab evidence and build engineering profiles"
 readme = "README.md"
@@ -26,6 +26,7 @@ Documentation = "https://github.com/kruglov-dmitry/copy-me#readme"
 semantic = ["numpy>=1.26,<3", "onnxruntime>=1.20,<2", "tokenizers>=0.21,<1"]
 
 [project.scripts]
+copy-me-ai = "engineering_preferences.cli:main"
 copy-me = "engineering_preferences.cli:main"
 
 [build-system]

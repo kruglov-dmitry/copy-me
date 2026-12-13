@@ -18,10 +18,11 @@ from urllib.request import urlopen
 def exercise(work, semantic_extra):
     from engineering_preferences import analysis, annotations, annotation_store, evidence
 
-    package = distribution("copy-me")
+    package = distribution("copy-me-ai")
     install_path = Path(package.locate_file("engineering_preferences")).resolve()
     assert install_path.is_relative_to(Path(sys.prefix).resolve()), install_path
-    cli = Path(sys.executable).with_name("copy-me")
+    command = package.metadata["Name"]
+    assert {entry.name for entry in package.entry_points if entry.group == "console_scripts"} == {command, "copy-me"}
     fake_bin = work / "bin"
     fake_bin.mkdir()
     gh = fake_bin / "gh"
@@ -52,14 +53,17 @@ else:
     env = {**os.environ, "PATH": os.pathsep.join((str(fake_bin), os.defpath))}
     env.pop("PYTHONPATH", None)
 
-    def call(*args, input_text=None, success=True):
+    def call(*args, input_text=None, success=True, executable=command):
+        cli = Path(sys.executable).with_name(executable)
         result = subprocess.run([str(cli), *args], input=input_text, env=env, cwd=work,
                                 text=True, capture_output=True, timeout=30)
         assert (result.returncode == 0) == success, (args, result.stderr, result.stdout)
         return result.stdout + result.stderr
 
     assert "setup" in call("--help")
-    assert call("--version").strip() == f"copy-me {package.version}"
+    assert "setup" in call("--help", executable="copy-me")
+    assert call("--version").strip() == f"{command} {package.version}"
+    assert call("--version", executable="copy-me").strip() == f"{command} {package.version}"
     call("setup", input_text="fixture\ngithub\nfixture\nexample/demo\n")
     database_path = work / "evidence.sqlite3"
     call("collect", "--max-prs", "1")
@@ -160,8 +164,8 @@ else:
 
         assert numpy.zeros(1).size and onnxruntime.get_available_providers() and tokenizers.Tokenizer
     else:
-        assert "copy-me[semantic]" in call("semantic", "index", success=False)
-    print(f"Installed copy-me {package.version}: {sum(f.stat().st_size for f in install_path.rglob('*') if f.is_file()):,} bytes including bytecode")
+        assert f"{command}[semantic]" in call("semantic", "index", success=False)
+    print(f"Installed {command} {package.version}: {sum(f.stat().st_size for f in install_path.rglob('*') if f.is_file()):,} bytes including bytecode")
 
 
 if __name__ == "__main__":

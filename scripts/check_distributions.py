@@ -5,6 +5,7 @@ from email.parser import BytesParser
 from pathlib import Path, PurePosixPath
 import re
 import tarfile
+import tomllib
 import zipfile
 
 
@@ -49,15 +50,18 @@ def allow(path, wheel, metadata_directory):
     return not wheel and (path in SOURCE_FILES or LICENSE_FILE.fullmatch(path))
 
 
-def inspect(path, release_tag):
+def inspect(path, project, release_tag):
+    name = project["name"]
+    stem = f'{re.sub(r"[-_.]+", "_", name).lower()}-{project["version"]}'
     wheel = path.suffix == ".whl"
     if wheel:
+        if not path.name.startswith(stem + "-"):
+            raise ValueError(f"Unexpected wheel name {path.name}")
         with zipfile.ZipFile(path) as archive:
             members = [item for item in archive.infolist() if not item.is_dir()]
             names = [item.filename for item in members]
-            meta_file, = (name for name in names if re.fullmatch(r"copy_me-[^/]+\.dist-info/METADATA", name))
-            directory = meta_file.split("/")[0]
-            meta = archive.read(meta_file)
+            directory = stem + ".dist-info"
+            meta = archive.read(f"{directory}/METADATA")
             size = sum(item.file_size for item in members)
     else:
         with tarfile.open(path, "r:gz") as archive:
@@ -66,11 +70,11 @@ def inspect(path, release_tag):
                 raise ValueError(f"{path.name} contains a non-regular file")
             roots = {item.name.split("/")[0] for item in members}
             root, = roots
-            if not root.startswith("copy_me-"):
+            if root != stem or path.name != stem + ".tar.gz":
                 raise ValueError(f"Unexpected source archive root {root}")
             names = [item.name.removeprefix(root + "/") for item in members]
             meta = archive.extractfile(root + "/PKG-INFO").read()
-            directory = "copy_me.egg-info"
+            directory = stem.rsplit("-", 1)[0] + ".egg-info"
             size = sum(item.size for item in members)
     if len(set(names)) != len(names) or any(
         name.startswith("/") or ".." in PurePosixPath(name).parts or not allow(name, wheel, directory)
@@ -83,7 +87,8 @@ def inspect(path, release_tag):
     if missing:
         raise ValueError(f"{path.name} missing {sorted(missing)}")
     metadata = BytesParser().parsebytes(meta)
-    if metadata["Name"] != "copy-me" or "semantic" not in metadata.get_all("Provides-Extra", []):
+    if (metadata["Name"] != name or metadata["Version"] != project["version"]
+            or "semantic" not in metadata.get_all("Provides-Extra", [])):
         raise ValueError(f"Unexpected package identity or extras in {path.name}")
     if release_tag:
         if release_tag != f'v{metadata["Version"]}':
@@ -102,9 +107,10 @@ def main():
     parser.add_argument("directory", type=Path)
     parser.add_argument("--release-tag")
     args = parser.parse_args()
+    project = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     wheel, = args.directory.glob("*.whl")
     source, = args.directory.glob("*.tar.gz")
-    if inspect(wheel, args.release_tag) != inspect(source, args.release_tag):
+    if inspect(wheel, project, args.release_tag) != inspect(source, project, args.release_tag):
         raise ValueError("Wheel and sdist differ in version or package files")
 
 

@@ -28,15 +28,15 @@ with ChatGPT. Pixelify Sans is distributed under the SIL Open Font License 1.1.
 
 ```sh
 uv tool install 'git+https://github.com/kruglov-dmitry/copy-me.git'
-copy-me --help
-copy-me setup
+copy-me-ai --help
+copy-me-ai setup
 ```
 
 **After the first PyPI release**
 
 ```sh
-uvx copy-me --help
-uvx copy-me setup
+uvx copy-me-ai --help
+uvx copy-me-ai setup
 ```
 
 Run setup in the directory where you want `evidence.yml` and the default
@@ -44,10 +44,11 @@ Run setup in the directory where you want `evidence.yml` and the default
 configuration. Paths such as the database and local repositories are resolved
 relative to that configuration. Report output paths follow the CLI arguments.
 
-For a persistent installation, use `uv tool install copy-me` or
-`pip install copy-me` in a virtual environment. Upgrade with
-`uv tool upgrade copy-me`, or pin a version with
-`uv tool install copy-me==0.1.0`.
+For a persistent installation, use `uv tool install copy-me-ai` or
+`pip install copy-me-ai` in a virtual environment. Upgrade with
+`uv tool upgrade copy-me-ai`, or pin a version with
+`uv tool install copy-me-ai==0.1.0`. The `copy-me` executable is an alias
+for `copy-me-ai` and works with the same arguments.
 
 ### External tools
 
@@ -66,8 +67,10 @@ for repositories whose data you can share.
 
 Keep your configuration and SQLite database. In the environment that holds the
 old installation, run `python -m pip uninstall engineering-preferences`, or
-`uv tool uninstall engineering-preferences` for a tool installation. Install
-the new distribution and check `copy-me --version` from the directory where you
+`uv tool uninstall engineering-preferences` for a tool installation. If you
+installed a prerelease build under the `copy-me` distribution name, uninstall
+that distribution with the same tool. Install
+the new distribution and check `copy-me-ai --version` from the directory where you
 normally work. If the command still resolves to an older checkout, deactivate
 its virtual environment or check which executable is on your PATH.
 
@@ -77,7 +80,7 @@ its virtual environment or check which executable is on your PATH.
 git clone https://github.com/kruglov-dmitry/copy-me.git
 cd copy-me
 uv sync
-uv run copy-me --help
+uv run copy-me-ai --help
 ```
 
 The package requires Python 3.10 or later. CI is configured for Linux and macOS.
@@ -331,8 +334,8 @@ written, so share them as private project data.
 ## Local category suggestions
 
 Install the optional semantic tools after the PyPI release with
-`uv tool install 'copy-me[semantic]'` or `pip install 'copy-me[semantic]'`.
-For one-off use, run `uvx --from 'copy-me[semantic]' copy-me --help`.
+`uv tool install 'copy-me-ai[semantic]'` or `pip install 'copy-me-ai[semantic]'`.
+For one-off use, run `uvx --from 'copy-me-ai[semantic]' copy-me-ai --help`.
 In a checkout, use `uv sync --extra semantic`. Download the tokenizer and quantized ONNX weights
 once. These commands fetch public model files only:
 

@@ -52,7 +52,7 @@ wheels = [
 ]
 
 [[package]]
-name = "copy-me"
+name = "copy-me-ai"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

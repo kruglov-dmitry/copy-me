@@ -1,7 +1,7 @@
 # Release copy-me
 
-The distribution name is provisionally `copy-me`. The import package is
-`engineering_preferences` and the command is `copy-me`.
+The PyPI distribution and primary command are `copy-me-ai`. The import package
+is `engineering_preferences`, and `copy-me` is a compatible command alias.
 
 ## Owner setup before publication
 
@@ -13,15 +13,13 @@ The distribution name is provisionally `copy-me`. The import package is
 2. Create and verify a PyPI account, enable two-factor authentication, and save
    account recovery codes. Check the name by creating a
    [pending Trusted Publisher](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/).
-   The JSON and Simple Index endpoints returned 404 during preparation.
-   That establishes there was no visible project at those endpoints.
-   [PyPI may still reserve or reject a name](https://docs.pypi.org/project-management/choosing-a-name/).
-   If registration fails, resolve the name before tagging.
+   PyPI rejected the original `copy-me` name for similarity to an existing
+   project. Confirm `copy-me-ai` is accepted before tagging.
 3. Configure the pending publisher using the following values.
 
    | Field | Value |
    | --- | --- |
-   | Project name | `copy-me` |
+   | Project name | `copy-me-ai` |
    | GitHub owner | `kruglov-dmitry` |
    | Repository | `copy-me` |
    | Workflow | `publish.yml` |
@@ -45,7 +43,7 @@ uv run --no-sync python -m unittest discover -s tests
 uv run --no-sync python -m unittest discover -s asset_generation
 uv build --no-sources
 uvx --from twine==6.2.0 twine check --strict dist/*
-python3 scripts/check_distributions.py dist --release-tag v0.1.0
+uv run --no-project --python 3.11 python scripts/check_distributions.py dist --release-tag v0.1.0
 ```
 
 The pull-request and main-branch workflow also checks the lockfile, tests the
@@ -70,7 +68,7 @@ gh release edit v0.1.0 --repo kruglov-dmitry/copy-me --draft=false
 ```
 
 Approve the resulting `pypi` environment deployment when all checks pass.
-Test the published installation with `uvx copy-me@0.1.0 --version`.
+Test the published installation with `uvx copy-me-ai@0.1.0 --version`.
 
 ## Later releases and recovery
 

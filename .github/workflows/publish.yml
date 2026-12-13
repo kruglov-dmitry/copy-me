@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: pypi
-      url: https://pypi.org/project/copy-me/
+      url: https://pypi.org/project/copy-me-ai/
     permissions:
       id-token: write
     steps:

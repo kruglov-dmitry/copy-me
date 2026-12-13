@@ -246,14 +246,14 @@ def collection_progress(scope, kind, marker):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    try:
-        installed_version = version("copy-me")
-    except PackageNotFoundError:
+    installed_version = "uninstalled"
+    for distribution_name in ("copy-me-ai", "copy-me", "engineering-preferences"):
         try:
-            installed_version = version("engineering-preferences")
+            installed_version = version(distribution_name)
+            break
         except PackageNotFoundError:
-            installed_version = "uninstalled"
-    parser.add_argument("--version", action="version", version=f"copy-me {installed_version}")
+            continue
+    parser.add_argument("--version", action="version", version=f"copy-me-ai {installed_version}")
     parser.add_argument("--config", type=Path, default=Path("evidence.yml"))
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("setup", help="Configure a profile and repositories interactively")
