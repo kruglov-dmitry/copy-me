@@ -4,7 +4,8 @@ import unittest
 from unittest.mock import patch
 
 from engineering_preferences.analysis import SYNTHESIZE
-from engineering_preferences.claude_adapter import invoke, response_schema
+from engineering_preferences.claude_adapter import invoke
+from engineering_preferences.structured_output import response_schema
 from engineering_preferences.refresh import PORTABLE_EXTRACT, PORTABLE_REPAIR
 
 

@@ -22,3 +22,10 @@ model:
 #   id: claude-opus-5-5
 #   command: [python, -m, engineering_preferences.claude_adapter]
 #   authorized_for_repository_data: false
+
+# Alternative: replace the model block above to use an authenticated Codex CLI.
+# Run codex login on this machine first.
+# model:
+#   id: codex/default
+#   command: [python, -m, engineering_preferences.codex_adapter]
+#   authorized_for_repository_data: false
