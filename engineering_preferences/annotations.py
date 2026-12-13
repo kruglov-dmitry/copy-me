@@ -157,6 +157,7 @@ def detail_page(db, person, change_id, change, token, *, configuration=None, foc
         conflict = store.decision_conflicts(target.fingerprint, items)
         hidden = (f'<input type="hidden" name="token" value="{token}">'
                   f'<input type="hidden" name="target" value="{target.id}">'
+                  f'<input type="hidden" name="revision" value="{store.review_revision(items, reviews.get(target.id))}">'
                   f'<input type="hidden" name="fingerprint" value="{target.fingerprint}">')
         action = f'/changes/{change_id}'
         existing = []
@@ -182,7 +183,7 @@ def detail_page(db, person, change_id, change, token, *, configuration=None, foc
                 editor = (
                     f'<details><summary>Edit {text(item["label"])}</summary>'
                     f'<p>{text(registry.get(key, {}).get("description"))}</p>'
-                    f'<form class="annotation-form" action="{action}" method="post">{hidden}'
+                    f'<form class="annotation-form" data-review-form action="{action}" method="post">{hidden}'
                     f'<input type="hidden" name="category" value="{text(key)}">'
                     f'<input type="hidden" name="definitions" value="{text(json.dumps({key: definitions.get(key)}))}">'
                     f'<label>Relevance {decision_options}</label>'
@@ -226,7 +227,7 @@ def detail_page(db, person, change_id, change, token, *, configuration=None, foc
             f'<p class="attribution">{text(attribution.label(target))}</p>'
             f'<p>Review · {REVIEW_LABELS[status]}{warning}</p>{labels}{suggestions.get(target.id, "")}'
             f'<details{expanded}><summary>Annotate</summary>'
-            f'<form class="annotation-form" action="{action}" method="post">{hidden}'
+            f'<form class="annotation-form" data-review-form action="{action}" method="post">{hidden}'
             '<label>Find categories <input type="search" data-category-search></label>'
             f'<fieldset class="annotation-category-options"><legend>Categories</legend>{options}</fieldset>'
             '<label>New category <input name="new_category" maxlength="80"></label>'
@@ -245,7 +246,7 @@ def detail_page(db, person, change_id, change, token, *, configuration=None, foc
             '<button name="decision" value="unreviewed">Mark unreviewed</button>'
             '<button name="decision" value="continue">Confirm and continue</button>'
             '</div></form>'
-            f'<form class="annotation-form" action="{action}" method="post">{hidden}'
+            f'<form class="annotation-form" data-review-form action="{action}" method="post">{hidden}'
             f'<label>Evidence review <select name="review">{statuses}</select></label>'
             f'<button>Save review</button>{exhaustive}<button name="move" value="skip">Skip</button>'
             '<button name="move" value="irrelevant">Mark irrelevant and continue</button></form></details>'
@@ -316,6 +317,10 @@ def detail_page(db, person, change_id, change, token, *, configuration=None, foc
         f'{kind} #{number} · {pull.get("title") or "Untitled change"}',
         f'<p class="breadcrumb"><a href="/">Collected evidence</a> · {text(host)}/{text(repository)}</p>',
         nav + '<script src="/assets/annotation.js" defer></script>'
+        '<p data-save-status role="status" aria-live="polite"></p>'
+        '<dialog data-draft-guard><p>Save your changes before leaving this evidence?</p>'
+        '<form method="dialog"><button value="save">Save</button><button value="discard">Discard</button>'
+        '<button value="stay" autofocus>Stay</button></form></dialog>'
         f'<section class="panel" id="evidence-{change_id}"><h2>Change description</h2>'
         f'<p>{github_link(pull.get("html_url"), "Open original change")}</p>'
         f'<pre>{text(pull.get("body") or "No description recorded.")}</pre>'
@@ -390,7 +395,7 @@ def create_server(database, person, *, encoder=None, configuration=None, selecti
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Content-Security-Policy",
-                             "default-src 'none'; style-src 'self'; font-src 'self'; script-src 'self'; "
+                             "default-src 'none'; style-src 'self'; font-src 'self'; script-src 'self'; connect-src 'self'; "
                              "form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
             if location:
                 self.send_header("Location", location)
@@ -530,6 +535,7 @@ def create_server(database, person, *, encoder=None, configuration=None, selecti
             if not compare_digest(data.get("token", "").encode(), token.encode()):
                 self.respond(403)
                 return
+            json_response = self.headers.get("Accept") == "application/json"
             back = self.path
             try:
                 with closing(sqlite3.connect(database)) as db:
@@ -586,6 +592,7 @@ def create_server(database, person, *, encoder=None, configuration=None, selecti
                                 decision=decision or "confirmed", status=reviewed, expected=data.get("fingerprint"),
                                 new_category=data.get("new_category", ""), change_version=version,
                                 expected_definitions=json.loads(data["definitions"]) if "definitions" in data else None,
+                                expected_revision=data.get("revision"), request_id=data.get("request_id"),
                                 exhaustive=plan["taxonomy"] if data.get("exhaustive") else None, **metadata,
                             )
                         filters = workspace.filters_for(db, person, {})
@@ -610,9 +617,16 @@ def create_server(database, person, *, encoder=None, configuration=None, selecti
                             archived="archived" in data, **fields,
                         )
                         back += "?" + urlencode({"key": key})
-            except ValueError as error:
-                self.html(400, workspace_page("Change not saved", "", f'<p>{text(error)}</p>'
+            except (ValueError, sqlite3.Error) as error:
+                status = 409 if isinstance(error, store.ReviewConflict) else 400
+                if json_response:
+                    self.respond(status, json.dumps({"error": str(error)}).encode(), "application/json")
+                    return
+                self.html(status, workspace_page("Change not saved", "", f'<p>{text(error)}</p>'
                                               f'<p><a href="{text(back)}">Return</a></p>'))
+                return
+            if json_response:
+                self.respond(200, json.dumps({"location": back}).encode(), "application/json")
                 return
             self.respond(303, location=back)
 

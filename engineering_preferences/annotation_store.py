@@ -295,6 +295,17 @@ def _state_row(db, table, person, keys):
     return db.execute(f"SELECT * FROM {table} WHERE {_state_where(table)}", (person, *keys)).fetchone()
 
 
+class ReviewConflict(ValueError):
+    """A submitted review was based on a snapshot that is no longer current."""
+
+
+def review_revision(decisions, review):
+    return opaque(
+        sorted(tuple(item[field] for field in DECISION_FIELDS) for item in decisions),
+        tuple(review[field] for field in REVIEW_FIELDS) if review else None,
+    )
+
+
 def _restore_shape(table, row):
     fields = {"evidence_annotations": DECISION_FIELDS, "evidence_reviews": REVIEW_FIELDS,
               "evidence_inspections": INSPECTION_FIELDS}[table]
@@ -320,7 +331,7 @@ def undo_review(db, person, *, selection=None):
             return None
         for table, keys, _, after in changes:
             if _state_row(db, table, person, keys) != _restore_shape(table, after):
-                raise ValueError("This decision has changed since the action was recorded.")
+                raise ReviewConflict("This decision has changed since the action was recorded.")
         for table, keys, before, _ in reversed(changes):
             db.execute(f"DELETE FROM {table} WHERE {_state_where(table)}", (person, *keys))
             if before:
@@ -367,20 +378,33 @@ def review_at(db, person, change_id, target, status, provenance, *, taxonomy=Non
 
 def save_review_action(db, person, change_id, target_id, categories=(), *, decision="confirmed",
                        note=None, location=None, position=None, status=None, expected=None, new_category="",
-                       exhaustive=None, expected_definitions=None, change_version=None):
+                       exhaustive=None, expected_definitions=None, change_version=None,
+                       expected_revision=None, request_id=None):
     with db:
         db.execute("BEGIN IMMEDIATE")
+        receipt = None
+        if request_id is not None:
+            if not re.fullmatch(r"[a-f0-9-]{36}", request_id):
+                raise ValueError("Invalid review request ID.")
+            receipt = "review-request:" + opaque(person, change_id, target_id, request_id)
+            if db.execute("SELECT 1 FROM dataset_metadata WHERE key=?", (receipt,)).fetchone():
+                return
         check_change_version(db, change_id, change_version)
         target = target_for(db, change_id, target_id)
         if expected is not None and expected != target.fingerprint:
-            raise ValueError("Source evidence changed. Reload it before saving.")
+            raise ReviewConflict("Source evidence changed. Reload it before saving.")
+        if expected_revision is not None:
+            decisions = [item for item in get_annotations(db, person, change_id) if item["target_id"] == target_id]
+            review = change_reviews(db, person, change_id).get(target_id)
+            if expected_revision != review_revision(decisions, review):
+                raise ReviewConflict("A review decision changed in another tab. Reload before saving.")
         if expected_definitions is not None:
             if not isinstance(expected_definitions, dict):
                 raise ValueError("Invalid category definition fingerprints.")
             registry = category_registry(db)
             if any(key not in registry or expected_definitions.get(key) != definition_fingerprint(registry[key])
                    for key in categories):
-                raise ValueError("A category definition changed. Reload it before saving.")
+                raise ReviewConflict("A category definition changed. Reload it before saving.")
         if new_category.strip():
             if exhaustive:
                 raise ValueError("Create categories outside an exhaustive evaluation review.")
@@ -406,6 +430,8 @@ def save_review_action(db, person, change_id, target_id, categories=(), *, decis
         elif status:
             changes.append(review_at(db, person, change_id, target, status, provenance))
         remember(db, person, changes)
+        if receipt:
+            db.execute("INSERT INTO dataset_metadata VALUES (?,?)", (receipt, now()))
 
 
 def set_annotation(db, person, change_id, target_id, category, decision, *, note=None, location=None, position=None):

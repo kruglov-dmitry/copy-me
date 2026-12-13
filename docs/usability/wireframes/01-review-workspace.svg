@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="760" viewBox="0 0 1200 760">
+<style>text{font-family:Inter,DejaVu Sans,sans-serif}</style>
+<rect x="0" y="0" width="1200" height="760" rx="0" fill="#F3F0E8" stroke="none"/>
+<text x="32" y="34" font-size="12" fill="#496A50" font-weight="700" text-anchor="start">COPY-ME  /  USABILITY PROPOSAL  /  01</text>
+<text x="32" y="70" font-size="28" fill="#262B27" font-weight="700" text-anchor="start">Persistent review workspace</text>
+<text x="32" y="94" font-size="14" fill="#5C665C" font-weight="400" text-anchor="start">Three independent scroll regions; review actions remain visible.</text>
+<rect x="32" y="111" width="1136" height="607" rx="9" fill="#FFFEFA" stroke="#D1D1C4"/>
+<text x="32" y="744" font-size="11" fill="#5C665C" font-weight="600" text-anchor="start">CONCEPTUAL WIREFRAME  ·  SYNTHETIC EXAMPLES  ·  NOT A CURRENT APP SCREENSHOT</text>
+<rect x="32" y="111" width="1136" height="45" rx="8" fill="#29362D" stroke="none"/>
+<text x="49" y="139" font-size="15" fill="#F7F2E6" font-weight="700" text-anchor="start">EVIDENCE EXPLORER</text>
+<text x="1150" y="139" font-size="12" fill="#D6E4D3" font-weight="500" text-anchor="end">128 / 640 reviewed  ·  engineer</text>
+<path d="M263 156L263 661" stroke="#D1D1C4" stroke-width="1"/>
+<path d="M871 156L871 661" stroke="#D1D1C4" stroke-width="1"/>
+<text x="47" y="181" font-size="12" fill="#5C665C" font-weight="700" text-anchor="start">REVIEW QUEUE</text>
+<rect x="47" y="193" width="200" height="35" rx="5" fill="#FFFEFA" stroke="#D1D1C4"/>
+<text x="58" y="215" font-size="13" fill="#5C665C" font-weight="400" text-anchor="start">Search evidence…</text>
+<rect x="47" y="242" width="200" height="46" rx="5" fill="#FFFEFA" stroke="#D1D1C4"/>
+<text x="57" y="260" font-size="13" fill="#262B27" font-weight="600" text-anchor="start">PR #142 · reviewed</text>
+<text x="57" y="277" font-size="11" fill="#5C665C" font-weight="400" text-anchor="start">Thread 1 · done</text>
+<rect x="47" y="294" width="200" height="46" rx="5" fill="#FFFEFA" stroke="#D1D1C4"/>
+<text x="57" y="312" font-size="13" fill="#262B27" font-weight="600" text-anchor="start">PR #156 · reviewed</text>
+<text x="57" y="329" font-size="11" fill="#5C665C" font-weight="400" text-anchor="start">Thread 3 · done</text>
+<rect x="47" y="346" width="200" height="46" rx="5" fill="#E1EBDD" stroke="#496A50"/>
+<text x="57" y="364" font-size="13" fill="#262B27" font-weight="600" text-anchor="start">PR #173 · current</text>
+<text x="57" y="381" font-size="11" fill="#5C665C" font-weight="400" text-anchor="start">Discussion 2 of 4</text>
+<rect x="47" y="398" width="200" height="46" rx="5" fill="#FFFEFA" stroke="#D1D1C4"/>
+<text x="57" y="416" font-size="13" fill="#262B27" font-weight="600" text-anchor="start">PR #184 · unreviewed</text>
+<text x="57" y="433" font-size="11" fill="#5C665C" font-weight="400" text-anchor="start">Discussion 1 of 2</text>
+<rect x="47" y="450" width="200" height="46" rx="5" fill="#FFFEFA" stroke="#D1D1C4"/>
+<text x="57" y="468" font-size="13" fill="#262B27" font-weight="600" text-anchor="start">PR #192 · deferred</text>
+<text x="57" y="485" font-size="11" fill="#5C665C" font-weight="400" text-anchor="start">Return later</text>
+<rect x="47" y="502" width="200" height="46" rx="5" fill="#FFFEFA" stroke="#D1D1C4"/>
+<text x="57" y="520" font-size="13" fill="#262B27" font-weight="600" text-anchor="start">PR #201 · unreviewed</text>
+<text x="57" y="537" font-size="11" fill="#5C665C" font-weight="400" text-anchor="start">Discussion 1 of 3</text>
+<text x="47" y="610" font-size="11" fill="#5C665C" font-weight="400" text-anchor="start">Queue scrolls independently</text>
+<text x="280" y="185" font-size="18" fill="#262B27" font-weight="700" text-anchor="start">PR #173 — Simplify ingestion pipeline</text>
+<text x="280" y="209" font-size="13" fill="#5C665C" font-weight="400" text-anchor="start">Discussion 2 of 4  ·  pipeline.py:42</text>
+<rect x="280" y="225" width="129" height="24" rx="4" fill="#E1EBDD" stroke="none"/>
+<text x="289" y="241" font-size="11" fill="#496A50" font-weight="600" text-anchor="start">Qualifying reply</text>
+<rect x="417" y="225" width="120" height="24" rx="4" fill="#E9E8DF" stroke="none"/>
+<text x="426" y="241" font-size="11" fill="#5C665C" font-weight="600" text-anchor="start">Verified push</text>
+<rect x="280" y="265" width="574" height="114" rx="5" fill="#E1EBDD" stroke="none"/>
+<text x="293" y="288" font-size="12" fill="#496A50" font-weight="700" text-anchor="start">TARGET ENGINEER</text>
+<text x="293" y="311" font-size="14" fill="#262B27" font-weight="400" text-anchor="start">Why introduce another abstraction?</text>
+<text x="293" y="333" font-size="14" fill="#262B27" font-weight="400" text-anchor="start">We only have one implementation.</text>
+<text x="293" y="355" font-size="14" fill="#262B27" font-weight="400" text-anchor="start">Extract it when the second one appears.</text>
+<rect x="280" y="390" width="574" height="70" rx="5" fill="#E9E8DF" stroke="none"/>
+<text x="293" y="413" font-size="12" fill="#5C665C" font-weight="700" text-anchor="start">CONTRIBUTOR</text>
+<text x="293" y="436" font-size="14" fill="#262B27" font-weight="400" text-anchor="start">Agreed. Removed the interface.</text>
+<rect x="280" y="475" width="574" height="35" rx="5" fill="#FFFEFA" stroke="#D1D1C4"/>
+<text x="567.0" y="497.5" font-size="13" fill="#262B27" font-weight="600" text-anchor="middle">▸ Show related diff · 12 lines</text>
+<rect x="280" y="518" width="574" height="35" rx="5" fill="#FFFEFA" stroke="#D1D1C4"/>
+<text x="567.0" y="540.5" font-size="13" fill="#262B27" font-weight="600" text-anchor="middle">▸ Show full PR context</text>
+<text x="280" y="610" font-size="11" fill="#5C665C" font-weight="400" text-anchor="start">Evidence scrolls independently</text>
+<text x="888" y="181" font-size="12" fill="#5C665C" font-weight="700" text-anchor="start">CATEGORIES</text>
+<rect x="888" y="194" width="263" height="35" rx="5" fill="#FFFEFA" stroke="#D1D1C4"/>
+<text x="899" y="216" font-size="13" fill="#5C665C" font-weight="400" text-anchor="start">/  Search or create…</text>
+<text x="888" y="254" font-size="11" fill="#5C665C" font-weight="700" text-anchor="start">SELECTED (DRAFT)</text>
+<rect x="888" y="263" width="135" height="24" rx="4" fill="#E1EBDD" stroke="none"/>
+<text x="897" y="279" font-size="11" fill="#496A50" font-weight="600" text-anchor="start">Simplicity  ×</text>
+<text x="888" y="311" font-size="11" fill="#5C665C" font-weight="700" text-anchor="start">RECENT / PINNED</text>
+<rect x="888" y="321" width="263" height="30" rx="5" fill="#FFFEFA" stroke="#D1D1C4"/>
+<text x="1019.5" y="341.0" font-size="13" fill="#262B27" font-weight="600" text-anchor="middle">+ Maintainability</text>
+<text x="888" y="373" font-size="11" fill="#5C665C" font-weight="700" text-anchor="start">SUGGESTIONS · similarity</text>
+<rect x="888" y="384" width="263" height="28" rx="5" fill="#FFFEFA" stroke="#D1D1C4"/>
+<text x="896" y="402" font-size="12" fill="#262B27" font-weight="400" text-anchor="start">□  1   Abstraction</text>
+<text x="1142" y="402" font-size="11" fill="#5C665C" font-weight="400" text-anchor="end">0.89</text>
+<rect x="888" y="416" width="263" height="28" rx="5" fill="#FFFEFA" stroke="#D1D1C4"/>
+<text x="896" y="434" font-size="12" fill="#262B27" font-weight="400" text-anchor="start">□  2   Overengineering</text>
+<text x="1142" y="434" font-size="11" fill="#5C665C" font-weight="400" text-anchor="end">0.84</text>
+<rect x="888" y="448" width="263" height="28" rx="5" fill="#FFFEFA" stroke="#D1D1C4"/>
+<text x="896" y="466" font-size="12" fill="#262B27" font-weight="400" text-anchor="start">□  3   Testing</text>
+<text x="1142" y="466" font-size="11" fill="#5C665C" font-weight="400" text-anchor="end">0.71</text>
+<text x="888" y="506" font-size="11" fill="#5C665C" font-weight="700" text-anchor="start">POSITION · optional</text>
+<rect x="888" y="515" width="263" height="35" rx="5" fill="#FFFEFA" stroke="#D1D1C4"/>
+<text x="899" y="537" font-size="13" fill="#5C665C" font-weight="400" text-anchor="start">Opposes abstraction  ▾</text>
+<text x="888" y="570" font-size="11" fill="#5C665C" font-weight="700" text-anchor="start">NOTES · optional</text>
+<rect x="888" y="579" width="263" height="35" rx="5" fill="#FFFEFA" stroke="#D1D1C4"/>
+<text x="899" y="601" font-size="13" fill="#5C665C" font-weight="400" text-anchor="start">Add note…</text>
+<path d="M32 661L1168 661" stroke="#D1D1C4" stroke-width="1"/>
+<rect x="47" y="672" width="104" height="35" rx="5" fill="#FFFEFA" stroke="#D1D1C4"/>
+<text x="99.0" y="694.5" font-size="13" fill="#262B27" font-weight="600" text-anchor="middle">← Previous</text>
+<rect x="159" y="672" width="84" height="35" rx="5" fill="#FFFEFA" stroke="#D1D1C4"/>
+<text x="201.0" y="694.5" font-size="13" fill="#262B27" font-weight="600" text-anchor="middle">U Undo</text>
+<rect x="251" y="672" width="94" height="35" rx="5" fill="#FFFEFA" stroke="#D1D1C4"/>
+<text x="298.0" y="694.5" font-size="13" fill="#262B27" font-weight="600" text-anchor="middle">S Defer</text>
+<rect x="353" y="672" width="105" height="35" rx="5" fill="#FFFEFA" stroke="#D1D1C4"/>
+<text x="405.5" y="694.5" font-size="13" fill="#262B27" font-weight="600" text-anchor="middle">X Irrelevant</text>
+<text x="475" y="694" font-size="12" fill="#94631E" font-weight="600" text-anchor="start">Draft · not saved</text>
+<rect x="946" y="672" width="204" height="35" rx="5" fill="#496A50" stroke="none"/>
+<text x="1048.0" y="694.5" font-size="13" fill="#FFFFFF" font-weight="600" text-anchor="middle">Confirm &amp; next  ↵</text>
+</svg>

@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="760" viewBox="0 0 1200 760">
+<style>text{font-family:Inter,DejaVu Sans,sans-serif}</style>
+<rect x="0" y="0" width="1200" height="760" rx="0" fill="#F3F0E8" stroke="none"/>
+<text x="32" y="34" font-size="12" fill="#496A50" font-weight="700" text-anchor="start">COPY-ME  /  USABILITY PROPOSAL  /  03</text>
+<text x="32" y="70" font-size="28" fill="#262B27" font-weight="700" text-anchor="start">Keyboard-first review</text>
+<text x="32" y="94" font-size="14" fill="#5C665C" font-weight="400" text-anchor="start">Discoverable shortcuts, stable number mapping, native text-field behavior.</text>
+<rect x="32" y="111" width="1136" height="607" rx="9" fill="#FFFEFA" stroke="#D1D1C4"/>
+<text x="32" y="744" font-size="11" fill="#5C665C" font-weight="600" text-anchor="start">CONCEPTUAL WIREFRAME  ·  SYNTHETIC EXAMPLES  ·  NOT A CURRENT APP SCREENSHOT</text>
+<rect x="32" y="111" width="1136" height="45" rx="8" fill="#29362D" stroke="none"/>
+<text x="49" y="139" font-size="15" fill="#F7F2E6" font-weight="700" text-anchor="start">KEYBOARD SHORTCUTS</text>
+<text x="1150" y="139" font-size="12" fill="#D6E4D3" font-weight="500" text-anchor="end">Press ? to show help</text>
+<rect x="52" y="176" width="1096" height="502" rx="5" fill="#E9E8DF" stroke="none"/>
+<rect x="255" y="187" width="690" height="477" rx="9" fill="#FFFEFA" stroke="#D1D1C4"/>
+<text x="280" y="223" font-size="24" fill="#262B27" font-weight="700" text-anchor="start">Keyboard shortcuts</text>
+<text x="915" y="222" font-size="24" fill="#5C665C" font-weight="600" text-anchor="end">×</text>
+<text x="280" y="247" font-size="13" fill="#5C665C" font-weight="400" text-anchor="start">Shortcuts are inactive in text fields, modals and while saving.</text>
+<rect x="280" y="271" width="75" height="32" rx="5" fill="#E9E8DF" stroke="#D1D1C4"/>
+<text x="317" y="292" font-size="14" fill="#262B27" font-weight="700" text-anchor="middle">J / K</text>
+<text x="365" y="292" font-size="12" fill="#262B27" font-weight="400" text-anchor="start">Next / previous target</text>
+<path d="M280 316L585 316" stroke="#D1D1C4" stroke-width="1"/>
+<rect x="280" y="329" width="75" height="32" rx="5" fill="#E9E8DF" stroke="#D1D1C4"/>
+<text x="317" y="350" font-size="14" fill="#262B27" font-weight="700" text-anchor="middle">1–9</text>
+<text x="365" y="350" font-size="12" fill="#262B27" font-weight="400" text-anchor="start">Toggle numbered category</text>
+<path d="M280 374L585 374" stroke="#D1D1C4" stroke-width="1"/>
+<rect x="280" y="387" width="75" height="32" rx="5" fill="#E9E8DF" stroke="#D1D1C4"/>
+<text x="317" y="408" font-size="14" fill="#262B27" font-weight="700" text-anchor="middle">/</text>
+<text x="365" y="408" font-size="12" fill="#262B27" font-weight="400" text-anchor="start">Search categories</text>
+<path d="M280 432L585 432" stroke="#D1D1C4" stroke-width="1"/>
+<rect x="280" y="445" width="75" height="32" rx="5" fill="#E9E8DF" stroke="#D1D1C4"/>
+<text x="317" y="466" font-size="14" fill="#262B27" font-weight="700" text-anchor="middle">Enter</text>
+<text x="365" y="466" font-size="12" fill="#262B27" font-weight="400" text-anchor="start">Confirm and continue</text>
+<path d="M280 490L585 490" stroke="#D1D1C4" stroke-width="1"/>
+<rect x="280" y="503" width="75" height="32" rx="5" fill="#E9E8DF" stroke="#D1D1C4"/>
+<text x="317" y="524" font-size="14" fill="#262B27" font-weight="700" text-anchor="middle">S</text>
+<text x="365" y="524" font-size="12" fill="#262B27" font-weight="400" text-anchor="start">Defer for later</text>
+<path d="M280 548L585 548" stroke="#D1D1C4" stroke-width="1"/>
+<rect x="605" y="271" width="75" height="32" rx="5" fill="#E9E8DF" stroke="#D1D1C4"/>
+<text x="642" y="292" font-size="14" fill="#262B27" font-weight="700" text-anchor="middle">X</text>
+<text x="690" y="292" font-size="12" fill="#262B27" font-weight="400" text-anchor="start">Mark irrelevant and continue</text>
+<path d="M605 316L910 316" stroke="#D1D1C4" stroke-width="1"/>
+<rect x="605" y="329" width="75" height="32" rx="5" fill="#E9E8DF" stroke="#D1D1C4"/>
+<text x="642" y="350" font-size="14" fill="#262B27" font-weight="700" text-anchor="middle">U</text>
+<text x="690" y="350" font-size="12" fill="#262B27" font-weight="400" text-anchor="start">Undo last review</text>
+<path d="M605 374L910 374" stroke="#D1D1C4" stroke-width="1"/>
+<rect x="605" y="387" width="75" height="32" rx="5" fill="#E9E8DF" stroke="#D1D1C4"/>
+<text x="642" y="408" font-size="14" fill="#262B27" font-weight="700" text-anchor="middle">D</text>
+<text x="690" y="408" font-size="12" fill="#262B27" font-weight="400" text-anchor="start">Expand / collapse related diff</text>
+<path d="M605 432L910 432" stroke="#D1D1C4" stroke-width="1"/>
+<rect x="605" y="445" width="75" height="32" rx="5" fill="#E9E8DF" stroke="#D1D1C4"/>
+<text x="642" y="466" font-size="14" fill="#262B27" font-weight="700" text-anchor="middle">N</text>
+<text x="690" y="466" font-size="12" fill="#262B27" font-weight="400" text-anchor="start">Focus annotation note</text>
+<path d="M605 490L910 490" stroke="#D1D1C4" stroke-width="1"/>
+<rect x="605" y="503" width="75" height="32" rx="5" fill="#E9E8DF" stroke="#D1D1C4"/>
+<text x="642" y="524" font-size="14" fill="#262B27" font-weight="700" text-anchor="middle">?</text>
+<text x="690" y="524" font-size="12" fill="#262B27" font-weight="400" text-anchor="start">Show this help</text>
+<path d="M605 548L910 548" stroke="#D1D1C4" stroke-width="1"/>
+<rect x="280" y="581" width="138" height="24" rx="4" fill="#E1EBDD" stroke="none"/>
+<text x="289" y="597" font-size="11" fill="#496A50" font-weight="600" text-anchor="start">Shortcuts enabled</text>
+<rect x="759" y="574" width="158" height="35" rx="5" fill="#FFFEFA" stroke="#D1D1C4"/>
+<text x="838.0" y="596.5" font-size="13" fill="#262B27" font-weight="600" text-anchor="middle">Close  Esc</text>
+</svg>

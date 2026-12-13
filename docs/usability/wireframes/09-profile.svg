@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="760" viewBox="0 0 1200 760">
+<style>text{font-family:Inter,DejaVu Sans,sans-serif}</style>
+<rect x="0" y="0" width="1200" height="760" rx="0" fill="#F3F0E8" stroke="none"/>
+<text x="32" y="34" font-size="12" fill="#496A50" font-weight="700" text-anchor="start">COPY-ME  /  USABILITY PROPOSAL  /  09</text>
+<text x="32" y="70" font-size="28" fill="#262B27" font-weight="700" text-anchor="start">Engineering profile and selective export</text>
+<text x="32" y="94" font-size="14" fill="#5C665C" font-weight="400" text-anchor="start">Keep the visual identity; make evidence, exceptions and agent guidance easy to reuse.</text>
+<rect x="32" y="111" width="1136" height="607" rx="9" fill="#FFFEFA" stroke="#D1D1C4"/>
+<text x="32" y="744" font-size="11" fill="#5C665C" font-weight="600" text-anchor="start">CONCEPTUAL WIREFRAME  ·  SYNTHETIC EXAMPLES  ·  NOT A CURRENT APP SCREENSHOT</text>
+<rect x="32" y="111" width="1136" height="45" rx="8" fill="#29362D" stroke="none"/>
+<text x="49" y="139" font-size="15" fill="#F7F2E6" font-weight="700" text-anchor="start">ENGINEERING PROFILE</text>
+<text x="1150" y="139" font-size="12" fill="#D6E4D3" font-weight="500" text-anchor="end">Engineer  ·  local profile</text>
+<rect x="48" y="170" width="1104" height="74" rx="5" fill="#29362D" stroke="none"/>
+<text x="66" y="201" font-size="19" fill="#F4E8C9" font-weight="700" text-anchor="start">ENGINEERING SKILLBOOK</text>
+<text x="66" y="224" font-size="13" fill="#C9D8C3" font-weight="400" text-anchor="start">Principles backed by reviewed evidence</text>
+<rect x="830" y="188" width="145" height="35" rx="5" fill="#FFFEFA" stroke="#D1D1C4"/>
+<text x="902.5" y="210.5" font-size="13" fill="#262B27" font-weight="600" text-anchor="middle">Universe view</text>
+<rect x="984" y="188" width="150" height="35" rx="5" fill="#496A50" stroke="none"/>
+<text x="1059.0" y="210.5" font-size="13" fill="#FFFFFF" font-weight="600" text-anchor="middle">Compact reading</text>
+<rect x="48" y="257" width="1104" height="35" rx="5" fill="#FFFEFA" stroke="#D1D1C4"/>
+<text x="59" y="279" font-size="13" fill="#5C665C" font-weight="400" text-anchor="start">Search principles, guidance, applicability and exceptions…</text>
+<path d="M407 304L407 658" stroke="#D1D1C4" stroke-width="1"/>
+<text x="62" y="325" font-size="12" fill="#5C665C" font-weight="700" text-anchor="start">PRINCIPLES · 3 selected</text>
+<rect x="62" y="340" width="330" height="43" rx="5" fill="#E1EBDD" stroke="#496A50"/>
+<text x="73" y="366" font-size="13" fill="#262B27" font-weight="600" text-anchor="start">☑  Prefer simple implementations</text>
+<rect x="62" y="389" width="330" height="43" rx="5" fill="#FFFEFA" stroke="#D1D1C4"/>
+<text x="73" y="415" font-size="13" fill="#262B27" font-weight="400" text-anchor="start">☑  Model domain explicitly</text>
+<rect x="62" y="438" width="330" height="43" rx="5" fill="#FFFEFA" stroke="#D1D1C4"/>
+<text x="73" y="464" font-size="13" fill="#262B27" font-weight="400" text-anchor="start">□  Favor deterministic pipelines</text>
+<rect x="62" y="487" width="330" height="43" rx="5" fill="#FFFEFA" stroke="#D1D1C4"/>
+<text x="73" y="513" font-size="13" fill="#262B27" font-weight="400" text-anchor="start">☑  Test behavior, not internals</text>
+<rect x="62" y="536" width="330" height="43" rx="5" fill="#FFFEFA" stroke="#D1D1C4"/>
+<text x="73" y="562" font-size="13" fill="#262B27" font-weight="400" text-anchor="start">□  Avoid premature abstractions</text>
+<text x="426" y="327" font-size="19" fill="#262B27" font-weight="700" text-anchor="start">Prefer simple implementations</text>
+<text x="426" y="356" font-size="14" fill="#262B27" font-weight="400" text-anchor="start">Guidance: start with a concrete implementation when requirements</text>
+<text x="426" y="377" font-size="14" fill="#262B27" font-weight="400" text-anchor="start">do not justify a separate abstraction.</text>
+<text x="426" y="414" font-size="13" fill="#496A50" font-weight="700" text-anchor="start">Applicability &amp; exceptions</text>
+<text x="426" y="437" font-size="14" fill="#262B27" font-weight="400" text-anchor="start">Multiple known implementations or an explicit stability contract may</text>
+<text x="426" y="458" font-size="14" fill="#262B27" font-weight="400" text-anchor="start">justify an interface earlier.</text>
+<rect x="426" y="487" width="708" height="35" rx="5" fill="#FFFEFA" stroke="#D1D1C4"/>
+<text x="780.0" y="509.5" font-size="13" fill="#262B27" font-weight="600" text-anchor="middle">▸ Supporting evidence · 8 references</text>
+<rect x="426" y="532" width="708" height="35" rx="5" fill="#FFFEFA" stroke="#D1D1C4"/>
+<text x="780.0" y="554.5" font-size="13" fill="#262B27" font-weight="600" text-anchor="middle">▸ Preview agent instructions (selected principles)</text>
+<text x="426" y="605" font-size="13" fill="#5C665C" font-weight="400" text-anchor="start">Export defaults omit raw code, private links and identities.</text>
+<path d="M48 658L1152 658" stroke="#D1D1C4" stroke-width="1"/>
+<text x="62" y="690" font-size="13" fill="#5C665C" font-weight="400" text-anchor="start">3 selected  ·  profile version checked</text>
+<rect x="934" y="670" width="200" height="35" rx="5" fill="#496A50" stroke="none"/>
+<text x="1034.0" y="692.5" font-size="13" fill="#FFFFFF" font-weight="600" text-anchor="middle">Export selected skills</text>
+</svg>

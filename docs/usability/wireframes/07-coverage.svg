@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="760" viewBox="0 0 1200 760">
+<style>text{font-family:Inter,DejaVu Sans,sans-serif}</style>
+<rect x="0" y="0" width="1200" height="760" rx="0" fill="#F3F0E8" stroke="none"/>
+<text x="32" y="34" font-size="12" fill="#496A50" font-weight="700" text-anchor="start">COPY-ME  /  USABILITY PROPOSAL  /  07</text>
+<text x="32" y="70" font-size="28" fill="#262B27" font-weight="700" text-anchor="start">Review coverage</text>
+<text x="32" y="94" font-size="14" fill="#5C665C" font-weight="400" text-anchor="start">Track confirmed human decisions, not machine suggestions or extraction progress.</text>
+<rect x="32" y="111" width="1136" height="607" rx="9" fill="#FFFEFA" stroke="#D1D1C4"/>
+<text x="32" y="744" font-size="11" fill="#5C665C" font-weight="600" text-anchor="start">CONCEPTUAL WIREFRAME  ·  SYNTHETIC EXAMPLES  ·  NOT A CURRENT APP SCREENSHOT</text>
+<rect x="32" y="111" width="1136" height="45" rx="8" fill="#29362D" stroke="none"/>
+<text x="49" y="139" font-size="15" fill="#F7F2E6" font-weight="700" text-anchor="start">ANNOTATION PROGRESS</text>
+<text x="1150" y="139" font-size="12" fill="#D6E4D3" font-weight="500" text-anchor="end">Routine scope · all repositories</text>
+<rect x="53" y="176" width="259" height="86" rx="5" fill="#E9E8DF" stroke="none"/>
+<text x="66" y="211" font-size="26" fill="#262B27" font-weight="700" text-anchor="start">128</text>
+<text x="66" y="237" font-size="11" fill="#5C665C" font-weight="400" text-anchor="start">Reviewed targets</text>
+<rect x="328" y="176" width="259" height="86" rx="5" fill="#E9E8DF" stroke="none"/>
+<text x="341" y="211" font-size="26" fill="#262B27" font-weight="700" text-anchor="start">512</text>
+<text x="341" y="237" font-size="11" fill="#5C665C" font-weight="400" text-anchor="start">Remaining eligible</text>
+<rect x="603" y="176" width="259" height="86" rx="5" fill="#E9E8DF" stroke="none"/>
+<text x="616" y="211" font-size="26" fill="#262B27" font-weight="700" text-anchor="start">18</text>
+<text x="616" y="237" font-size="11" fill="#5C665C" font-weight="400" text-anchor="start">Deferred · subset of remaining</text>
+<rect x="878" y="176" width="259" height="86" rx="5" fill="#E9E8DF" stroke="none"/>
+<text x="891" y="211" font-size="26" fill="#262B27" font-weight="700" text-anchor="start">42/h</text>
+<text x="891" y="237" font-size="11" fill="#5C665C" font-weight="400" text-anchor="start">Session throughput · illustrative</text>
+<text x="53" y="289" font-size="13" fill="#262B27" font-weight="700" text-anchor="start">Overall reviewed / eligible</text>
+<text x="1144" y="289" font-size="13" fill="#5C665C" font-weight="600" text-anchor="end">128 / 640 · 20%</text>
+<rect x="53" y="300" width="1091" height="13" rx="6" fill="#E9E8DF" stroke="none"/>
+<rect x="53" y="300" width="218" height="13" rx="6" fill="#496A50" stroke="none"/>
+<text x="53" y="350" font-size="17" fill="#262B27" font-weight="700" text-anchor="start">Confirmed relevant category counts</text>
+<text x="640" y="350" font-size="17" fill="#262B27" font-weight="700" text-anchor="start">Repository coverage</text>
+<text x="53" y="391" font-size="13" fill="#262B27" font-weight="400" text-anchor="start">Simplicity</text>
+<rect x="208" y="377" width="330" height="16" rx="3" fill="#E9E8DF" stroke="none"/>
+<rect x="208" y="377" width="330.0" height="16" rx="3" fill="#496A50" stroke="none"/>
+<text x="557" y="391" font-size="13" fill="#262B27" font-weight="400" text-anchor="start">42</text>
+<text x="53" y="436" font-size="13" fill="#262B27" font-weight="400" text-anchor="start">Architecture</text>
+<rect x="208" y="422" width="330" height="16" rx="3" fill="#E9E8DF" stroke="none"/>
+<rect x="208" y="422" width="243.57142857142858" height="16" rx="3" fill="#496A50" stroke="none"/>
+<text x="557" y="436" font-size="13" fill="#262B27" font-weight="400" text-anchor="start">31</text>
+<text x="53" y="481" font-size="13" fill="#262B27" font-weight="400" text-anchor="start">Maintainability</text>
+<rect x="208" y="467" width="330" height="16" rx="3" fill="#E9E8DF" stroke="none"/>
+<rect x="208" y="467" width="188.57142857142858" height="16" rx="3" fill="#496A50" stroke="none"/>
+<text x="557" y="481" font-size="13" fill="#262B27" font-weight="400" text-anchor="start">24</text>
+<text x="53" y="526" font-size="13" fill="#262B27" font-weight="400" text-anchor="start">Testing</text>
+<rect x="208" y="512" width="330" height="16" rx="3" fill="#E9E8DF" stroke="none"/>
+<rect x="208" y="512" width="141.42857142857142" height="16" rx="3" fill="#496A50" stroke="none"/>
+<text x="557" y="526" font-size="13" fill="#262B27" font-weight="400" text-anchor="start">18</text>
+<text x="53" y="571" font-size="13" fill="#262B27" font-weight="400" text-anchor="start">Performance</text>
+<rect x="208" y="557" width="330" height="16" rx="3" fill="#E9E8DF" stroke="none"/>
+<rect x="208" y="557" width="70.71428571428571" height="16" rx="3" fill="#496A50" stroke="none"/>
+<text x="557" y="571" font-size="13" fill="#262B27" font-weight="400" text-anchor="start">9</text>
+<text x="640" y="391" font-size="13" fill="#262B27" font-weight="400" text-anchor="start">repo-a</text>
+<rect x="742" y="377" width="310" height="16" rx="3" fill="#E9E8DF" stroke="none"/>
+<rect x="742" y="377" width="70.45454545454545" height="16" rx="3" fill="#496A50" stroke="none"/>
+<text x="1144" y="391" font-size="13" fill="#262B27" font-weight="400" text-anchor="end">50/220</text>
+<text x="640" y="436" font-size="13" fill="#262B27" font-weight="400" text-anchor="start">repo-b</text>
+<rect x="742" y="422" width="310" height="16" rx="3" fill="#E9E8DF" stroke="none"/>
+<rect x="742" y="422" width="65.44444444444444" height="16" rx="3" fill="#496A50" stroke="none"/>
+<text x="1144" y="436" font-size="13" fill="#262B27" font-weight="400" text-anchor="end">38/180</text>
+<text x="640" y="481" font-size="13" fill="#262B27" font-weight="400" text-anchor="start">repo-c</text>
+<rect x="742" y="467" width="310" height="16" rx="3" fill="#E9E8DF" stroke="none"/>
+<rect x="742" y="467" width="51.666666666666664" height="16" rx="3" fill="#496A50" stroke="none"/>
+<text x="1144" y="481" font-size="13" fill="#262B27" font-weight="400" text-anchor="end">25/150</text>
+<text x="640" y="526" font-size="13" fill="#262B27" font-weight="400" text-anchor="start">repo-d</text>
+<rect x="742" y="512" width="310" height="16" rx="3" fill="#E9E8DF" stroke="none"/>
+<rect x="742" y="512" width="51.666666666666664" height="16" rx="3" fill="#496A50" stroke="none"/>
+<text x="1144" y="526" font-size="13" fill="#262B27" font-weight="400" text-anchor="end">15/90</text>
+<text x="53" y="629" font-size="13" fill="#5C665C" font-weight="400" text-anchor="start">Multiple labels can belong to one target. Counts are not labeling quotas.</text>
+<text x="53" y="651" font-size="13" fill="#5C665C" font-weight="400" text-anchor="start">Held-out mode: show permitted plan completion only, not category distributions.</text>
+</svg>
