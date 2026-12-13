@@ -115,7 +115,7 @@ def cited_discussion_scope(pulls, references):
                                    min(dates) if dates else None, max(dates) if dates else None)
 
 def profile_heading(title, profile_summary, header_art, profile_asset_path, discussion_scope=None,
-                    avatar=None):
+                    avatar=None, analysis_progress=""):
     art = (
         f'<img class="profile-header-art" src="{text(header_art)}" alt="" width="2172" height="724">'
         if header_art else ""
@@ -128,13 +128,13 @@ def profile_heading(title, profile_summary, header_art, profile_asset_path, disc
         f'<img class="avatar" src="{text(avatar)}" '
         'alt="" width="72" height="72"><div>'
         f'<h1>{text(title)}</h1><p class="subtitle">Engineering principles</p>'
-        f'<p class="profile-meta">{text(profile_summary)}</p>{scope}</div></div></div>'
+        f'<p class="profile-meta">{text(profile_summary)}</p>{scope}{analysis_progress}</div></div></div>'
     )
 
 
 def page(title, intro, content, asset_prefix="", profile_summary=None, icon=None,
          entry_label=None, header_art=None, profile_asset_path="assets/", discussion_scope=None, avatar=None,
-         site_label="Engineering profile"):
+         site_label="Engineering profile", analysis_progress=""):
     if profile_summary is None:
         title_block = f'<h1>{text(title)}</h1>'
         if icon:
@@ -147,7 +147,9 @@ def page(title, intro, content, asset_prefix="", profile_summary=None, icon=None
         heading = f'{intro}{title_block}'
         layout = "wrap entry principle-entry" if icon else "wrap entry"
     else:
-        heading = profile_heading(title, profile_summary, header_art, profile_asset_path, discussion_scope, avatar)
+        hero = profile_heading(title, profile_summary, header_art, profile_asset_path, discussion_scope,
+                               avatar, analysis_progress)
+        heading = f'<header class="profile-page-header">{hero}</header>'
         layout = "wrap"
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -529,7 +531,6 @@ def build(db, repository, folder, person, analysis=None, header_theme="auto", *,
             f' · {repositories} {repository_label} · {observations} {observation_label}</p></section>'
         )
     content = (
-        progress_section +
         '<section aria-labelledby="principles"><div class="section-head">'
         f'<h2 id="principles">Principles</h2>{map_link}</div>{principle_list}</section>'
         '<section class="repositories" aria-labelledby="repositories">'
@@ -559,7 +560,7 @@ def build(db, repository, folder, person, analysis=None, header_theme="auto", *,
     (folder / "index.html").write_text(
         page(person, "", content, profile_summary=summary,
              header_art="assets/profile-header.webp" if selected_theme else None,
-             discussion_scope=discussion_scope, avatar=avatar_url),
+             discussion_scope=discussion_scope, avatar=avatar_url, analysis_progress=progress_section),
         encoding="utf-8",
     )
     if anonymize_repos:

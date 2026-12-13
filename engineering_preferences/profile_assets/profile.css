@@ -66,14 +66,20 @@ h3 { margin: 0; font-size: 1rem; }
 .section-head h2 { margin-top: 1.15rem; }
 .section-head a { font-size: .8rem; text-decoration-color: var(--border); }
 .section-head a:hover, .section-head a:focus-visible { text-decoration-color: currentColor; }
-.analysis-progress { margin: 1.5rem 0; }
-.analysis-progress h2 { margin: 0 0 .45rem; }
-.analysis-progress p { margin: .45rem 0 0; }
+.profile-intro:has(.analysis-progress) .profile-header-content { align-items: flex-start; }
+.profile-with-art:has(.analysis-progress) .profile-header-content { max-width: 62%; }
+.analysis-progress { margin: .55rem 0 0; max-width: 36rem; }
+.analysis-progress h2 { margin: 0 0 .2rem; font-size: 1.05rem; }
+.analysis-progress p { margin: .15rem 0; font-size: .75rem; line-height: 1.45; color: var(--text-secondary); }
+@media (max-width: 48rem) {
+  .profile-with-art:has(.analysis-progress) .profile-header-content { max-width: 100%; }
+}
 .analysis-progress progress {
   display: block;
   appearance: none;
   width: min(100%, 28rem);
-  height: .75rem;
+  height: .45rem;
+  margin-block: .28rem;
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--accent);
