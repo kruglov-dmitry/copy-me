@@ -42,7 +42,10 @@ def allow(path, wheel, metadata_directory):
         return name in RESOURCES or (name.endswith(".py") and name[:-3] in MODULES)
     folder, _, name = path.partition("/")
     if folder == metadata_directory:
-        return name in (WHEEL_METADATA if wheel else SOURCE_METADATA) or (wheel and LICENSE_FILE.fullmatch(name))
+        return name in (WHEEL_METADATA if wheel else SOURCE_METADATA) or (
+            wheel and (LICENSE_FILE.fullmatch(name)
+                       or name == f"licenses/{PACKAGE}profile_assets/fonts/OFL.txt")
+        )
     return not wheel and (path in SOURCE_FILES or LICENSE_FILE.fullmatch(path))
 
 

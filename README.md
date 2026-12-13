@@ -19,6 +19,9 @@ Feed your agents.
 Copy-me collects GitHub pull requests and GitLab merge requests, extracts
 engineering observations, and generates a local engineering profile.
 
+The project code is MIT-licensed. The bundled project artwork was generated
+with ChatGPT. Pixelify Sans is distributed under the SIL Open Font License 1.1.
+
 ## Install and configure
 
 **Available now from GitHub**

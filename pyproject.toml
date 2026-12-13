@@ -3,6 +3,8 @@ name = "copy-me"
 version = "0.1.0"
 description = "Collect and review GitHub and GitLab evidence and build engineering profiles"
 readme = "README.md"
+license = "MIT AND OFL-1.1"
+license-files = ["LICENSE", "engineering_preferences/profile_assets/fonts/OFL.txt"]
 requires-python = ">=3.10"
 dependencies = ["PyYAML>=6,<7"]
 keywords = ["code review", "engineering preferences", "github", "gitlab", "evidence"]

@@ -5,13 +5,11 @@ The distribution name is provisionally `copy-me`. The import package is
 
 ## Owner setup before publication
 
-1. Decide and add an explicit software license. Add its SPDX expression as
-   `project.license` in `pyproject.toml` and include the approved license file.
-   The release validation rejects distributions without both. Confirm you have
-   redistribution rights for the bundled artwork. The project owner identifies
-   it as ChatGPT-generated. Record that provenance and review any third-party
-   inputs or recognizable material before release. Pixelify Sans is bundled
-   with its SIL Open Font License notice. Its license applies to the font.
+1. Review the MIT license for the project code and the redistribution rights
+   for bundled artwork. The project artwork was generated with ChatGPT.
+   Review any third-party inputs or recognizable material before release.
+   Pixelify Sans is distributed under its separate SIL Open Font License.
+   Both license texts are included in the distributions.
 2. Create and verify a PyPI account, enable two-factor authentication, and save
    account recovery codes. Check the name by creating a
    [pending Trusted Publisher](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/).
