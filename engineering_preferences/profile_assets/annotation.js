@@ -103,6 +103,7 @@ function guardNavigation(destination, go) {
 
 document.addEventListener("submit", (event) => {
   const form = event.target;
+  if (form.method === "dialog") return;
   const submitter = event.submitter;
   if (form.matches("[data-review-form]") && !submitter?.matches('button[value="skip"]')) {
     event.preventDefault();
@@ -137,4 +138,63 @@ if (reviewWorkspace) {
   if (target) {
     evidence.scrollTop = target.getBoundingClientRect().top - evidence.getBoundingClientRect().top;
   }
+}
+
+if (reviewWorkspace) {
+  const help = document.querySelector("[data-shortcuts]");
+  const helpButton = document.querySelector("[data-shortcut-help]");
+  const switcher = document.querySelector("[data-enable-shortcuts]");
+  switcher.checked = localStorage.getItem("annotation-shortcuts") !== "off";
+  switcher.addEventListener("change", () =>
+    localStorage.setItem("annotation-shortcuts", switcher.checked ? "on" : "off"));
+  let helpReturn;
+  function showHelp() {
+    helpReturn = document.activeElement;
+    help.showModal();
+  }
+  helpButton.addEventListener("click", showHelp);
+  help.addEventListener("close", () => (helpReturn === document.body ? helpButton : helpReturn)?.focus());
+  const rows = [...document.querySelectorAll("#review-categories [data-category-option]")].slice(0, 9);
+  rows.forEach((row, index) => {
+    const hint = document.createElement("kbd");
+    hint.textContent = String(index + 1);
+    row.append(" ", hint);
+  });
+  const related = document.getElementById("evidence-" + reviewWorkspace.dataset.reviewTarget)?.querySelector("[data-related-diff]");
+  const diffButton = document.querySelector("[data-open-diff]");
+  if (!related) {
+    diffButton.disabled = true;
+    diffButton.title = "No provider-linked diff for this target";
+  }
+  diffButton.addEventListener("click", () => {
+    const target = document.getElementById(related.hash.slice(1));
+    const disclosure = target?.closest("details");
+    if (disclosure) disclosure.open = !disclosure.open;
+    if (!disclosure || disclosure.open) target?.scrollIntoView({ block: "nearest" });
+  });
+  document.addEventListener("keydown", (event) => {
+    const origin = event.target instanceof Element ? event.target : document.activeElement;
+    if (!switcher.checked || event.defaultPrevented || event.repeat || event.isComposing
+        || event.metaKey || event.ctrlKey || event.altKey || (event.shiftKey && event.key !== "?")
+        || document.querySelector("dialog[open]")
+        || origin?.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"])')) return;
+    if (event.key === "Enter" && origin?.closest("a,button,summary")) return;
+    const actions = {
+      j: '[data-review-nav="next"]', k: '[data-review-nav="previous"]',
+      s: 'button[form="review-disposition"][value="skip"]',
+      x: 'button[form="review-disposition"][value="irrelevant"]',
+      u: 'button[form="review-undo"]', d: "[data-open-diff]",
+      Enter: 'button[form="review-categories"][value="continue"]',
+      "/": "#review-categories [data-category-search]", n: '#review-categories textarea[name="note"]',
+      "?": "[data-shortcut-help]",
+    };
+    const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+    if (saving && key !== "?") return;
+    const row = /^[1-9]$/.test(key) ? rows[Number(key) - 1] : null;
+    const control = row ? (!row.hidden && row.querySelector("input")) : actions[key] && document.querySelector(actions[key]);
+    if (!control || control.disabled) return;
+    event.preventDefault();
+    if (key === "/" || key === "n") control.focus();
+    else control.click();
+  });
 }

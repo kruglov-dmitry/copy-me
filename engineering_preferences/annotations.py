@@ -262,7 +262,7 @@ def detail_page(db, person, change_id, change, token, *, configuration=None, foc
             for diff in related:
                 hunk_discussions.setdefault(diff, []).append(identifier)
             links = ("<p>Related patch · " + " · ".join(
-                f'<a href="#evidence-{diff}">{text(targets[diff].source["filename"])}</a>' for diff in related
+                f'<a data-related-diff href="#evidence-{diff}">{text(targets[diff].source["filename"])}</a>' for diff in related
             ) + "</p>") if related else ""
             highlight = " target-contribution" if attribution.is_target(record) else ""
             comments.append(
@@ -331,7 +331,18 @@ def detail_page(db, person, change_id, change, token, *, configuration=None, foc
         '<button form="review-categories" name="decision" value="continue">Confirm and continue</button>'
         '<button form="review-disposition" name="move" value="skip">Defer (skip)</button>'
         '<button form="review-disposition" name="move" value="irrelevant">Mark irrelevant</button>'
-        '<button form="review-undo">Undo last review action</button></div></aside></div>'
+        '<button form="review-undo">Undo last review action</button>'
+        '<button type="button" data-open-diff>Related diff</button>'
+        '<button type="button" data-shortcut-help>Keyboard help</button></div></aside></div>'
+        '<dialog data-shortcuts><h2>Keyboard shortcuts</h2>'
+        '<dl><dt>J / K</dt><dd>Next / previous evidence</dd>'
+        '<dt>1–9</dt><dd>Toggle a numbered category</dd><dt>/</dt><dd>Find categories</dd>'
+        '<dt>Enter</dt><dd>Confirm and continue</dd><dt>S</dt><dd>Defer (skip)</dd>'
+        '<dt>X</dt><dd>Mark irrelevant</dd><dt>U</dt><dd>Undo last review action</dd>'
+        '<dt>D</dt><dd>Show related diff</dd><dt>N</dt><dd>Notes</dd>'
+        '<dt>?</dt><dd>Open this help</dd></dl>'
+        '<label><input type="checkbox" data-enable-shortcuts checked> Enable shortcuts</label>'
+        '<form method="dialog"><button autofocus>Close</button></form></dialog>'
     )
     return workspace_page(
         f'{kind} #{number} · {pull.get("title") or "Untitled change"}',
