@@ -1,4 +1,5 @@
 const reviewStatus = document.querySelector("[data-save-status]");
+const retryButton = document.querySelector("[data-retry-review]");
 const draftGuard = document.querySelector("[data-draft-guard]");
 const drafts = new Set();
 const retries = new WeakMap();
@@ -17,6 +18,7 @@ if (reviewStatus && sessionStorage.getItem("annotation-saved")) {
 document.addEventListener("input", (event) => {
   const form = event.target.form;
   if (!form?.matches("[data-review-form]") || event.target.matches("[data-category-search]")) return;
+  allowLeave = false;
   drafts.add(form);
   if (!saving) status("Draft · unsaved changes.");
 });
@@ -28,8 +30,18 @@ window.addEventListener("beforeunload", (event) => {
   }
 });
 
+document.addEventListener("keydown", (event) => {
+  const field = event.target;
+  if (event.key === "Enter" && !event.isComposing &&
+      field instanceof HTMLInputElement && field.form?.matches("[data-review-form]") &&
+      ["search", "text"].includes(field.type)) {
+    event.preventDefault();
+  }
+});
+
 async function saveReview(form, submitter, destination) {
   if (saving) return;
+  if (retryButton) retryButton.hidden = true;
   const data = new URLSearchParams(new FormData(form, submitter));
   const signature = data.toString();
   const previous = retries.get(form);
@@ -48,6 +60,10 @@ async function saveReview(form, submitter, destination) {
     const result = await response.json();
     if (!response.ok) {
       status((response.status === 409 ? "Conflict: " : "Save failed: ") + result.error);
+      if (retryButton && response.status !== 409) {
+        retryButton.onclick = () => saveReview(form, submitter, destination);
+        retryButton.hidden = false;
+      }
       return;
     }
     drafts.delete(form);
@@ -61,6 +77,10 @@ async function saveReview(form, submitter, destination) {
     }
   } catch {
     status("Save failed: no confirmation received. Your draft is still here. Try again.");
+    if (retryButton) {
+      retryButton.onclick = () => saveReview(form, submitter, destination);
+      retryButton.hidden = false;
+    }
   } finally {
     controls.forEach((control) => { control.disabled = false; });
     saving = false;
@@ -124,12 +144,18 @@ if (reviewWorkspace) {
   const evidence = reviewWorkspace.querySelector(".review-evidence");
   const queue = reviewWorkspace.querySelector(".review-queue");
   const preferences = reviewWorkspace.querySelector("[data-review-queue]");
+  const resizeWorkspace = () => {
+    const top = reviewWorkspace.getBoundingClientRect().top + window.scrollY;
+    reviewWorkspace.style.setProperty("--review-height", Math.max(0, window.innerHeight - top - 8) + "px");
+  };
+  resizeWorkspace();
+  window.addEventListener("resize", resizeWorkspace);
   if (matchMedia("(max-width: 900px)").matches) preferences.open = false;
   queue.scrollTop = Number(sessionStorage.getItem("annotation-queue-scroll") || 0);
   queue.addEventListener("scroll", () => sessionStorage.setItem("annotation-queue-scroll", queue.scrollTop));
   const target = document.getElementById("evidence-" + reviewWorkspace.dataset.reviewTarget);
   if (target) {
-    evidence.scrollTop = target.getBoundingClientRect().top - evidence.getBoundingClientRect().top;
+    evidence.scrollTop += target.getBoundingClientRect().top - evidence.getBoundingClientRect().top;
   }
 }
 
@@ -153,14 +179,15 @@ if (reviewWorkspace) {
     hint.textContent = String(index + 1);
     row.append(" ", hint);
   });
+  const preview = document.getElementById("review-related-diff");
   const related = document.getElementById("evidence-" + reviewWorkspace.dataset.reviewTarget)?.querySelector("[data-related-diff]");
   const diffButton = document.querySelector("[data-open-diff]");
-  if (!related) {
+  if (!related && !preview) {
     diffButton.disabled = true;
     diffButton.title = "No provider-linked diff for this target";
   }
   diffButton.addEventListener("click", () => {
-    const target = document.getElementById(related.hash.slice(1));
+    const target = preview || document.getElementById(related.hash.slice(1));
     const disclosure = target?.closest("details");
     if (disclosure) disclosure.open = !disclosure.open;
     if (!disclosure || disclosure.open) target?.scrollIntoView({ block: "nearest" });
@@ -218,6 +245,7 @@ if (picker) {
       const rank = !query ? 0 : name === query ? 0 : name.startsWith(query) ? 1 :
         terms.every((term) => name.includes(term) || definition.includes(term)) ? 2 :
         fuzzy(name, query) ? 3 : 4;
+      row.dataset.searchRank = rank;
       row.hidden = rank === 4 && !row.querySelector("input").checked;
       return { row, rank, index };
     });
@@ -260,7 +288,8 @@ if (picker) {
   picker.addEventListener("change", (event) => {
     if (event.target.name === "category") {
       updateSelection();
-      searchCategories();
+      const row = event.target.closest("[data-category-option]");
+      if (row && row.dataset.searchRank === "4") row.hidden = !event.target.checked;
     }
   });
   const newCategory = picker.elements.new_category;

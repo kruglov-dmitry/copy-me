@@ -56,8 +56,9 @@ def index_page(db, person, configuration, filters, boundary, token, selection=No
     items = []
     for change, target, label, kind, status, attribution in results[:PAGE_SIZE]:
         link = workspace.location(change, target)
+        review_status = "" if plan else f' · {text(workspace.STATUSES.get(status, status))}'
         items.append(f'<li><a href="{text(link)}">{text(label)}</a>'
-                     f'<small>{text(workspace.KINDS.get(kind, kind))} · {text(workspace.STATUSES.get(status, status))}'
+                     f'<small>{text(workspace.KINDS.get(kind, kind))}{review_status}'
                      f' · {text(attribution)}</small></li>')
     entries = f'<ul class="annotation-results">{"".join(items)}</ul>' if items else "<p>No matching changes or evidence.</p>"
     following = ""
@@ -67,7 +68,8 @@ def index_page(db, person, configuration, filters, boundary, token, selection=No
     last = db.execute("SELECT change_id,target_id FROM annotation_workspace WHERE person=?", (person,)).fetchone()
     resume = (
         f' · <a href="{text(workspace.location(*last))}">Resume review</a>'
-        if last and all(last) and (selection is None or last[0] in selection) else ""
+        if last and all(last) and (not plan or last[1] in plan["targets"].get(last[0], {}))
+        and (selection is None or last[0] in selection) else ""
     )
     suggestions_link = (' · <a href="/suggestions">Review machine suggestions</a>' if selection is None else "")
     counts = f'<p>{text(workspace.stats(db, person))}</p>' if not plan else ""
@@ -149,7 +151,7 @@ def update_category_pin(db, person, category, pinned):
     return pins
 
 
-def detail_page(db, person, change_id, change, token, *, configuration=None, focus=None, filters=None, selection=None, plan=None):
+def detail_page(db, person, change_id, change, token, *, configuration=None, focus=None, filters=None, selection=None, plan=None, full_view=False):
     provider, host, repository, number, payload = change
     pull = payload["pull"]
     identities = saved_identities(db, person, configuration or {})
@@ -164,9 +166,10 @@ def detail_page(db, person, change_id, change, token, *, configuration=None, foc
     for item in store.get_annotations(db, person, change_id):
         decisions.setdefault(item["target_id"], []).append(item)
     reviews = store.change_reviews(db, person, change_id)
-    context = set()
+    context, followups = set(), []
     discussions = workspace.labelable_discussions(
-        payload, targets, attribution=attribution if configuration is not None else None, context=context,
+        payload, targets, attribution=attribution if configuration is not None else None,
+        context=context, followups=followups if not plan else None,
     )
     if not discussions and selection is None:
         return workspace_page(
@@ -340,17 +343,25 @@ def detail_page(db, person, change_id, change, token, *, configuration=None, foc
         )
 
 
-    threads = []
+    threads, focus_thread, focused_hunks = [], "", set()
     hunk_discussions = {}
+    commit_urls = {item["sha"]: item.get("html_url") for item in payload.get("commits", []) if item.get("sha")}
+    commit_urls.update({item["sha"]: item["html_url"] for item in payload.get("timeline", [])
+                        if item.get("sha") and item.get("html_url")})
     for index, target in enumerate((item for item in targets.values() if item.kind == "thread"), 1):
         comments = []
-        for group, record in target.source:
+        members = {comment_id(change_id, group, record["id"]) for group, record in target.source}
+        is_focus = focused == target.id or focused in members
+        for group, record in sorted(target.source, key=lambda member: member[1].get("created_at")
+                                    or member[1].get("submitted_at") or ""):
             identifier = comment_id(change_id, group, record["id"])
             if identifier not in discussions and identifier not in context:
                 continue
             related = workspace.related_hunks(record, targets)
             for diff in related:
                 hunk_discussions.setdefault(diff, []).append(identifier)
+                if is_focus and (focused == target.id or focused == identifier) and targets[diff].kind == "hunk":
+                    focused_hunks.add(diff)
             links = ("<p>Related patch · " + " · ".join(
                 f'<a data-related-diff href="#evidence-{diff}">{text(targets[diff].source["filename"])}</a>' for diff in related
             ) + "</p>") if related else ""
@@ -360,8 +371,29 @@ def detail_page(db, person, change_id, change, token, *, configuration=None, foc
                 f'{render_comment(record, COMMENT_GROUPS[group], source_label="Open original comment")}'
                 f'{links}{form(source_targets[identifier], editable=identifier in discussions)}</section>'
             )
-        threads.append(f'<section class="panel" id="evidence-{target.id}"><h3>Thread {index}</h3>'
-                       f'{form(target)}{"".join(comments)}</section>')
+        reasons = []
+        if is_focus and not plan:
+            for origin, trigger, reference, when in followups:
+                if origin not in members or (focused in members and origin != focused):
+                    continue
+                stamp = f" · {text(when)}" if when else ""
+                if trigger == "substantive_reply":
+                    reasons.append(f'<a href="#evidence-{reference}">Substantive reply</a>{stamp}')
+                else:
+                    commit = github_link(commit_urls.get(reference), f"Commit {reference[:12]}")
+                    reasons.append(f"Verified non-merge push · {commit}{stamp}")
+        proof = ""
+        if reasons:
+            entries = "".join(f"<li>{reason}</li>" for reason in dict.fromkeys(reasons))
+            explanation = ("<p>Push timing establishes sequence. A push may touch unrelated code.</p>"
+                           if any("Verified non-merge push" in reason for reason in reasons) else "")
+            proof = f'<div class="review-qualification"><h4>Why this discussion qualified</h4><ul>{entries}</ul>{explanation}</div>'
+        thread = (f'<section class="panel" id="evidence-{target.id}"><h3>Thread {index}</h3>'
+                  f'{proof}{form(target)}{"".join(comments)}</section>')
+        if is_focus and not full_view:
+            focus_thread = thread
+        else:
+            threads.append(thread)
     patches = []
     hunks_by_file = {}
     for target in targets.values():
@@ -400,24 +432,62 @@ def detail_page(db, person, change_id, change, token, *, configuration=None, foc
         ]
         orphaned = f'<h2>Unavailable evidence</h2><ul>{"".join(retained)}</ul>'
     discussion = '<h2>Discussion threads</h2>' + "".join(threads) if threads else ""
+    related_preview = ""
+    if focus_thread:
+        preview = "".join(
+            f'<h4>{text(targets[key].source["filename"])}</h4>{workspace.render_diff(targets[key].source)}'
+            for key in sorted(focused_hunks)
+        )
+        related_preview = (
+            f'<details class="panel" id="review-related-diff"><summary>Provider-linked diff</summary>{preview}'
+            '<p>Provider patches may be incomplete. Line authorship is unverified.</p></details>'
+            if preview else '<p>No provider-linked hunk available for this target.</p>'
+        )
+    commit_items = "".join(
+        f'<li>{github_link(item.get("html_url"), item.get("sha", "")[:12])} · '
+        f'{text(item.get("commit", {}).get("message", "").splitlines()[0] if item.get("commit", {}).get("message") else "")}</li>'
+        for item in payload.get("commits", [])
+    )
+    commit_list = f'<details><summary>Commit history</summary><ul>{commit_items}</ul></details>' if commit_items else ""
+    whole_change = (
+        f'<section class="panel" id="evidence-{change_id}"><h2>Change description</h2>'
+        f'<p>{github_link(pull.get("html_url"), "Open original change")}</p>'
+        f'<pre>{text(pull.get("body") or "No description recorded.")}</pre>'
+        f'{form(targets[change_id]) if change_id in targets else ""}</section>{discussion}'
+        f'<h2>Code diffs</h2>{"".join(patches) or "<p>No diffs recorded.</p>"}{commit_list}{orphaned}'
+    )
+    evidence_body = whole_change
+    if focus_thread:
+        full_link = text(workspace.location(change_id, focused).replace("#", "&view=full#", 1))
+        evidence_body = (
+            f'{focus_thread}{related_preview}<details class="review-full-change">'
+            f'<summary>Full change context</summary><p><a href="{full_link}">Open full-change view</a></p>'
+            f'{whole_change}</details>'
+        )
+    previous_action = (f'<a href="{text(workspace.location(*previous[:2]))}" data-review-nav="previous">'
+                       'Previous evidence</a>' if previous else '<span>Start of queue</span>')
+    nearby = list(islice(workspace.browse(db, person, configuration, filters, boundary=(change_id, focused),
+                                         selection=selection, population=population), 5))
+    queue_items = "".join(
+        f'<li><a href="{text(workspace.location(*item[:2]))}">{text(item[2])}</a><br>'
+        f'<small>{text(workspace.KINDS.get(item[3], item[3]))}</small></li>' for item in nearby
+    )
+    upcoming = f'<ol aria-label="Upcoming evidence">{queue_items}</ol>' if queue_items else ""
     position = next((index + 1 for index, key in enumerate(targets) if key == focused), 1)
     pane = form(targets[focused], pane=True)
     workspace_body = (
         f'<div class="review-workspace" data-review-target="{focused}">'
         '<aside class="review-queue" aria-label="Review queue"><details data-review-queue open>'
         '<summary>Review queue</summary><p><a href="/">Browse and filter queue</a></p>'
-        f'{nav}</details></aside>'
-        '<section class="review-evidence" aria-label="Evidence" tabindex="0">'
-        f'<section class="panel" id="evidence-{change_id}"><h2>Change description</h2>'
-        f'<p>{github_link(pull.get("html_url"), "Open original change")}</p>'
-        f'<pre>{text(pull.get("body") or "No description recorded.")}</pre>'
-        f'{form(targets[change_id]) if change_id in targets else ""}</section>'
-        f'{discussion}<h2>Code diffs</h2>{"".join(patches) or "<p>No diffs recorded.</p>"}{orphaned}</section>'
+        f'{nav}{upcoming}</details></aside>'
+        f'<section class="review-evidence" aria-label="Evidence" tabindex="0">{evidence_body}</section>'
         '<aside class="review-annotation" aria-label="Annotation">'
         f'<div class="review-editor" tabindex="0"><h2>Annotate {text(targets[focused].kind)}</h2>'
         f'<p>Target {position} of {len(targets)} in this change</p>{pane}</div>'
         '<div class="review-actions" aria-label="Review actions">'
         '<p data-save-status role="status" aria-live="polite"></p>'
+        '<button type="button" data-retry-review hidden>Retry save</button>'
+        f'{previous_action}'
         '<button form="review-categories" name="decision" value="continue">Confirm and continue</button>'
         '<button form="review-disposition" name="move" value="skip">Defer (skip)</button>'
         '<button form="review-disposition" name="move" value="irrelevant">Mark irrelevant</button>'
@@ -628,7 +698,8 @@ def create_server(database, person, *, encoder=None, configuration=None, selecti
                     if change and store.DIGEST.fullmatch(focus):
                         workspace.remember(db, person, filters, match[1], focus)
                     document = detail_page(db, person, match[1], change, token, configuration=configuration,
-                                           focus=focus, filters=filters, selection=selection, plan=plan) if change else None
+                                           focus=focus, filters=filters, selection=selection, plan=plan,
+                                           full_view=params.get("view") == ["full"]) if change else None
                 if document:
                     self.html(200, document)
                     return
@@ -706,7 +777,11 @@ def create_server(database, person, *, encoder=None, configuration=None, selecti
                         elif move != "skip":
                             if plan:
                                 from .semantic_evaluation import validate_plan
-                                validate_plan(db, plan, {match[1]})
+
+                                try:
+                                    validate_plan(db, plan, {match[1]})
+                                except ValueError as error:
+                                    raise store.ReviewConflict(str(error)) from error
                             if move == "irrelevant":
                                 reviewed = "irrelevant"
                             if decision == "continue":

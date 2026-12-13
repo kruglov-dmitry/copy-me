@@ -211,7 +211,7 @@ def can_label(db, change, target, *, planned=False, identities=None):
 
 def filters_for(db, person, params):
     row = db.execute("SELECT filters FROM annotation_workspace WHERE person=?", (person,)).fetchone()
-    filters = json.loads(row[0]) if row else {"scope": "profile", "kind": "change"}
+    filters = json.loads(row[0]) if row else {"scope": "profile", "kind": "thread"}
     if "filter" in params:
         filters = {name: params.get(name, [""])[0] for name in ("q", "scope", "category", "status", "kind")}
         filters["q"] = filters["q"][:200]

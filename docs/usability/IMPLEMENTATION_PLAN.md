@@ -21,7 +21,7 @@ Make routine evidence labeling quick and reliable enough to start the real datas
 | P0-02 | [Reliable save and navigation feedback](tasks/p0-02.md) | Make it impossible to silently lose or overwrite a reviewer decision during navigation. | M | — | Implemented |
 | P0-03 | [Keyboard-first annotation](tasks/p0-03.md) | Allow an experienced reviewer to complete routine decisions without a mouse. | S | P0-01, P0-02 | Implemented |
 | P0-04 | [Fast category picker](tasks/p0-04.md) | Find and select the intended category with minimal searching while avoiding suggestion anchoring. | M | P0-01 | Implemented |
-| P0-05 | [Discussion focus mode](tasks/p0-05.md) | Make qualifying discussions readable without navigating the entire PR or MR first. | M | P0-01 | Proposed |
+| P0-05 | [Discussion focus mode](tasks/p0-05.md) | Make qualifying discussions readable without navigating the entire PR or MR first. | M | P0-01 | Implemented |
 | P0-06 | [50-discussion usability pilot](tasks/p0-06.md) | Validate that the P0 changes actually reduce friction before starting a large labeling campaign. | S | P0-01, P0-02, P0-03, P0-04, P0-05 | Proposed |
 | P1-01 | [Deferred queue and review states](tasks/p1-01.md) | Make unfinished, stale and conflicting evidence easy to revisit without confusing it with negative labels. | M | P0-02 | Proposed |
 | P1-02 | [Copy previous labels as draft](tasks/p1-02.md) | Reduce repeated category selection on adjacent related discussions. | S | P0-02, P0-04 | Proposed |

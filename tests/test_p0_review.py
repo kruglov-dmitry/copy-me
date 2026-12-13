@@ -32,6 +32,28 @@ class ReviewSaveTests(unittest.TestCase):
 
 
 class FrozenWorkspaceTests(unittest.TestCase):
+    def test_routine_focus_and_full_view_keep_the_same_thread_identity(self):
+        from engineering_preferences.annotations import detail_page
+        from engineering_preferences.review_workspace import filters_for
+        from test_stage31 import fixture
+
+        with tempfile.TemporaryDirectory() as work, closing(connect(Path(work) / "evidence.db")) as db:
+            change = fixture()
+            key = change["id"]
+            with db:
+                records.save_change(db, change)
+            self.assertEqual(filters_for(db, "engineer", {})["kind"], "thread")
+            target = next(item for item in store.evidence_targets(key, change["payload"]) if item.kind == "thread")
+            data = ("github", "github.com", "team/app", 1, change["payload"])
+            focused = detail_page(db, "engineer", key, data, "token", focus=target.id)
+            full = detail_page(db, "engineer", key, data, "token", focus=target.id, full_view=True)
+            for html in (focused, full):
+                self.assertIn(f'data-review-target="{target.id}"', html)
+                self.assertIn("Substantive reply", html)
+            self.assertIn("Provider-linked diff", focused)
+            self.assertIn("Full change context", focused)
+            self.assertNotIn("Full change context", full)
+
     def test_blind_render_keeps_only_current_decision_and_target_population(self):
         from engineering_preferences.annotations import detail_page, update_category_pin
         from engineering_preferences.semantic import INPUT_VERSION

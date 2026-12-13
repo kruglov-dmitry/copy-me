@@ -74,7 +74,7 @@ class EvidenceAnnotations(unittest.TestCase):
                         self.assertEqual(request("POST", route, urlencode(form), headers)[0], 403)
                         form["token"] = token
                         self.assertEqual(request("POST", route, urlencode(form), headers)[0], 303)
-                        self.assertIn("Failure recovery · confirmed", request("GET", route)[1])
+                        self.assertIn("Failure recovery · confirmed", request("GET", f"{route}?focus={target}")[1])
 
                         form.update(target=change_id, category="pr-scope", decision="rejected")
                         self.assertEqual(request("POST", route, urlencode(form), headers)[0], 303)
