@@ -7,12 +7,22 @@ import sys
 from time import monotonic
 
 from . import annotation_store as store, semantic
-from .records import opaque
+from .evidence_targets import Attribution
+from .records import opaque, saved_identities
 
 
-def sample_changes(db, seed, limit):
+def sample_changes(db, seed, limit, *, person=None, configuration=None, scope='all'):
+    if scope not in {"all", "profile"}:
+        raise ValueError("Choose profile or all for evaluation scope.")
     repositories = defaultdict(list)
-    for change, repository in db.execute("SELECT id,repository_id FROM changes"):
+    if scope == "profile":
+        identities = saved_identities(db, person, configuration or {})
+        rows = ((change, repository) for change, repository, provider, host, raw in db.execute(
+            "SELECT id,repository_id,provider,host,payload FROM changes"
+        ) if Attribution(provider, host, json.loads(raw), identities).involved)
+    else:
+        rows = db.execute("SELECT id,repository_id FROM changes")
+    for change, repository in rows:
         repositories[repository].append(change)
     if not limit:
         return {change for changes in repositories.values() for change in changes}
@@ -31,7 +41,7 @@ def productivity(db, person, changes):
     for created, details in db.execute("""SELECT created_at,changes FROM annotation_actions
         WHERE person=? AND undone=0 ORDER BY created_at,id""", (person,)):
         applied = json.loads(details)
-        scoped = [(keys[0], keys[1]) for _, keys, _, _ in applied if keys[0] in changes]
+        scoped = [(keys[0], keys[1]) for _, keys, _, _ in applied if len(keys) > 1 and keys[0] in changes]
         if scoped:
             events.append(datetime.fromisoformat(created))
             reviewed_targets.update(scoped)
@@ -74,25 +84,31 @@ def measure(db, person, encoder, settings, selection, held_out, registry, *, ver
     category_items = {key: tuple(semantic.category_inputs(registry[key], version)) for key in keys}
     examples, _ = semantic.examples_for(db, person, metadata, registry, training_changes=selection - held_out)
     gold = defaultdict(dict)
-    changes_by_target = {row[0]: (row[1], row[3]) for row in metadata}
-    irrelevant = set(db.execute("SELECT target_id,fingerprint FROM evidence_reviews WHERE person=? AND status='irrelevant'",
-                                (person,)))
-    conflict = set()
-    for target, change, key, decision, fingerprint in db.execute("""SELECT target_id,change_id,category_key,
-        decision,fingerprint FROM evidence_annotations WHERE person=? AND relevance_reviewed=1 AND decision IN ('confirmed','rejected')""",
-        (person,)):
-        if (change not in held_out or changes_by_target.get(target) != (change, fingerprint)
-                or (target, fingerprint) in irrelevant):
+    taxonomy = store.taxonomy_fingerprint(registry)
+    held_targets = {row[0]: (row[1], row[3]) for row in metadata if row[1] in held_out}
+    human = store.annotations_by_target(db, person, registry, targets=held_targets)
+    reviews = {}
+    for change in held_out:
+        reviews.update(store.change_reviews(db, person, change))
+    irrelevant = {
+        (target, item["fingerprint"]) for target, item in reviews.items() if item["status"] == "irrelevant"
+    }
+    conflict_count = 0
+    exhaustive = set()
+    for target, (_, fingerprint) in held_targets.items():
+        decisions = human.get(target, [])
+        conflict = store.decision_conflicts(fingerprint, decisions)
+        conflict_count += len(conflict)
+        if (target, fingerprint) in irrelevant:
             continue
-        category = store.canonical_category(registry, key)
-        if category not in category_items:
-            continue
-        previous = gold[target].get(category)
-        if previous is not None and previous != decision:
-            conflict.add((target, category))
-        gold[target][category] = decision
-    for target, category in conflict:
-        gold[target].pop(category)
+        if store.exhaustive_current(fingerprint, decisions, reviews.get(target), taxonomy):
+            exhaustive.add(target)
+            gold[target].update((key, "rejected") for key in keys)
+        for item in store.usable_decisions(fingerprint, decisions):
+            if item["effective_category"] in category_items:
+                gold[target][item["effective_category"]] = item["decision"]
+        for key in conflict:
+            gold[target].pop(key, None)
     groups = np.asarray([row[1] for row in metadata])
     totals, common_totals, by_kind = Counter(), Counter(), defaultdict(Counter)
     for start in range(0, len(metadata), 128):
@@ -115,6 +131,8 @@ def measure(db, person, encoder, settings, selection, held_out, registry, *, ver
                 "uncategorized_targets": int(not any(score >= settings["display_threshold"] for score in scores[i])),
                 "judged_predictions": len(judged), "true_positives": len(assigned & positives),
                 "judgments": len(gold[target]), "positives": len(positives), "positive_targets": int(bool(positives)),
+                "exhaustively_judged_targets": int(target in exhaustive),
+                "explicit_only_judged_targets": int(target not in exhaustive and bool(gold[target])),
                 "top_k_hits": int(bool(positives.intersection(ranking))),
                 "top_k_positive_matches": len(positives.intersection(ranking)),
             }
@@ -125,32 +143,118 @@ def measure(db, person, encoder, settings, selection, held_out, registry, *, ver
     return {
         "input_version": version, "available_indexed_targets": len(metadata),
         "ranking_seconds": round(monotonic() - started, 2),
-        "conflicting_judgments_excluded": len(conflict),
+        "conflicting_judgments_excluded": conflict_count,
         "metrics": _quality_metrics(totals, minimum),
         "common_targets": _quality_metrics(common_totals, minimum),
         "by_evidence_type": {kind: _quality_metrics(counts, minimum) for kind, counts in sorted(by_kind.items())},
     }
 
 
-def evaluate(db, person, encoder, settings, *, limit, seed, k, minimum, build_index=True):
-    selected = sample_changes(db, seed, limit)
-    if len(selected) < 2:
-        raise ValueError("Evaluation requires at least two collected changes.")
-    ordered = sorted(selected, key=lambda key: opaque("held-out", seed, key))
-    held_out = set(ordered[:max(1, len(ordered) // 5)])
-    registry = {entry["key"]: entry for entry in store.categories(db)}
-    versions = semantic.BASELINE_VERSION, semantic.INPUT_VERSION
+def source_versions(db, selected):
+    versions = {}
+    ordered = sorted(selected)
+    for start in range(0, len(ordered), 200):
+        batch = ordered[start:start + 200]
+        for key, provider, host, repository, number, payload in db.execute(
+            f"""SELECT id,provider,host,repository,number,payload FROM changes
+                WHERE id IN ({','.join('?' for _ in batch)})""", batch,
+        ):
+            versions[key] = opaque(provider, host, repository, number, payload)
+    return versions
+
+
+def snapshot_model(encoder):
+    return {"id": encoder.model, "provider": getattr(encoder, "provider", None),
+            "pooling": getattr(encoder, "pooling", None), "threads": getattr(encoder, "threads", None),
+            "input_versions": [semantic.BASELINE_VERSION, semantic.INPUT_VERSION],
+            "ranking_version": semantic.RANKING_VERSION}
+
+
+def read_plan(report, person):
+    plan = report.get("evaluation_plan", report) if isinstance(report, dict) else None
+    if not isinstance(plan, dict) or plan.get("person") != person or plan.get("version") != 1:
+        raise ValueError("Select a versioned evaluation report for this profile.")
+    plan = dict(plan)
+    checksum = plan.pop("checksum", None)
+    if checksum != opaque(plan):
+        raise ValueError("The evaluation plan checksum does not match.")
+    splits = plan.get("splits")
+    if not isinstance(splits, dict) or set(splits) != {"training", "held-out"} or any(
+        not isinstance(keys, list) or not keys
+        or any(not isinstance(key, str) or not store.DIGEST.fullmatch(key) for key in keys)
+        or len(set(keys)) != len(keys)
+        for keys in splits.values()
+    ):
+        raise ValueError("The evaluation plan must contain two valid PR splits.")
+    training, held_out = set(splits["training"]), set(splits["held-out"])
+    if (training & held_out or not isinstance(plan.get("sources"), dict)
+            or set(plan["sources"]) != training | held_out or plan.get("scope") not in {"profile", "all"}):
+        raise ValueError("The evaluation plan source map or scope is invalid.")
+    return {**plan, "checksum": checksum}
+
+
+def validate_sources(db, plan, selected):
+    versions = source_versions(db, selected)
+    missing = selected - versions.keys()
+    changed = {key for key, version in versions.items() if version != plan["sources"].get(key)}
+    if missing or changed:
+        affected = sorted(missing | changed)
+        raise ValueError(f"Evaluation source changed or unavailable ({len(changed)} changed, {len(missing)} missing). "
+                         f"Restore the frozen source or create a new plan. Affected: {', '.join(affected[:4])}")
+
+
+def validate_plan(db, plan, selected, encoder=None):
+    validate_sources(db, plan, selected)
+    if store.taxonomy_fingerprint(store.category_registry(db)) != plan["taxonomy"]:
+        raise ValueError("The evaluation taxonomy has changed. Restore it or create a new plan.")
+    if encoder is not None and snapshot_model(encoder) != plan["model"]:
+        raise ValueError("The embedding model or ranking configuration differs from the evaluation plan.")
+
+
+def evaluate(db, person, encoder, settings, *, limit, seed, k, minimum, build_index=True,
+             configuration=None, scope="all", report=None):
+    if report is None:
+        selected = sample_changes(db, seed, limit, person=person, configuration=configuration, scope=scope)
+        if len(selected) < 2:
+            raise ValueError("Evaluation requires at least two collected changes in this scope.")
+        ordered = sorted(selected, key=lambda key: opaque("held-out", seed, key))
+        held_out = set(ordered[:max(1, len(ordered) // 5)])
+        registry = store.category_registry(db)
+        plan = {
+            "version": 1, "person": person, "scope": scope, "seed": seed,
+            "splits": {"training": sorted(selected - held_out), "held-out": sorted(held_out)},
+            "sources": source_versions(db, selected), "taxonomy": store.taxonomy_fingerprint(registry),
+            "registry": registry, "model": snapshot_model(encoder), "settings": settings,
+            "top_k": k, "minimum_judgments": minimum,
+        }
+        plan["checksum"] = opaque(plan)
+    else:
+        plan = read_plan(report, person)
+        held_out = set(plan["splits"]["held-out"])
+        selected = held_out | set(plan["splits"]["training"])
+        validate_plan(db, plan, selected, encoder)
+        registry, settings = plan["registry"], plan["settings"]
+        seed, k, minimum = plan["seed"], plan["top_k"], plan["minimum_judgments"]
+    versions = tuple(plan["model"]["input_versions"])
     indexing = {version: semantic.index(db, encoder, selection=selected, version=version)
                 for version in versions} if build_index else {}
-    common = set.intersection(*(
-        {row[0] for row in semantic.current_evidence_rows(db, encoder.model, version=version, selection=selected)}
+    indexed = {
+        version: {row[0] for row in semantic.current_evidence_rows(db, encoder.model, version=version, selection=selected)}
         for version in versions
-    ))
+    }
+    if not build_index:
+        for change in selected:
+            row = db.execute("SELECT payload FROM changes WHERE id=?", (change,)).fetchone()
+            for item in store.evidence_targets(change, json.loads(row[0])):
+                if any(semantic.evidence_text(item, version) and item.id not in indexed[version] for version in versions):
+                    raise ValueError("The evaluation cache is incomplete. Rerun without --cached-only.")
+    common = set.intersection(*indexed.values())
     results = []
     for version in versions:
         result = measure(db, person, encoder, settings, selected, held_out, registry,
                          version=version, k=k, minimum=minimum, common=common)
         results.append({**result, "indexing": indexing.get(version)})
+    validate_plan(db, plan, selected, encoder)
     try:
         import resource
 
@@ -161,7 +265,7 @@ def evaluate(db, person, encoder, settings, *, limit, seed, k, minimum, build_in
     return {
         "seed": seed, "person": person, "selected_changes": len(selected), "training_changes": len(selected - held_out),
         "held_out_changes": len(held_out), "split_id": opaque(sorted(held_out)),
-        "review_plan": {"training": sorted(selected - held_out), "held-out": sorted(held_out)},
+        "review_plan": plan["splits"], "evaluation_plan": plan,
         "model": encoder.model, "top_k": k, "minimum_judgments": minimum,
         "display_threshold": settings["display_threshold"], "auto_threshold": settings["auto_threshold"],
         "peak_process_rss_bytes": peak_rss_bytes,

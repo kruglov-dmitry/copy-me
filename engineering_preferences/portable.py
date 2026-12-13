@@ -18,7 +18,7 @@ RECORDS = "records.jsonl.gz"
 KINDS = {
     "evidence": {"change", "identity"},
     "observations": {"observation"},
-    "annotations": {"category", "annotation", "review"},
+    "annotations": {"category", "annotation", "review", "inspection"},
 }
 OPAQUE_ID = re.compile(r"[0-9a-f]{64}")
 
@@ -139,7 +139,7 @@ def import_record(db, kind, item, person, source_person):
         return save_change(db, item, imported=True)
     if not person or not source_person or item["person"] != source_person:
         raise ValueError("Map the dataset's person to a local person with --person.")
-    if kind in {"annotation", "review"}:
+    if kind in {"annotation", "review", "inspection"}:
         return annotation_store.import_decision(db, kind, item, person)
     if kind == "identity":
         if item["kind"] not in {"email", "github", "gitlab"}:

@@ -220,12 +220,19 @@ source location are optional and separate from relevance.
 Select multiple categories and optionally create one inline. Use **Confirm and
 continue**, **Skip**, or **Mark irrelevant and continue** to review sequentially.
 The workspace saves your filters and last opened evidence for **Resume review**.
-**Undo last review action** restores the affected decisions, provided they have
-not changed since that action. Inline category definitions remain in the
-registry after undo. **Needs re-review** includes changed evidence, missing
-targets, and earlier judgments that predate the clarified relevance contract.
-Earlier decisions stay visible and become retrieval examples after explicit
-reconfirmation. The workspace runs without a model. Press Ctrl+C to stop it.
+Use **Mark change inspected** after reading an entire PR or MR and labeling the
+evidence that matters. Inspection is separate from target reviews. Edit a
+category's notes, location, and position individually, or bulk edit selected
+categories. Blank bulk metadata fields preserve existing values unless you
+select the corresponding clear control.
+
+**Undo last review action** restores affected decisions if they have not
+changed since that action. Inline category definitions remain in the registry.
+**Needs re-review** includes changed evidence and judgments with unknown or
+changed category definitions. **Category conflicts** shows opposing decisions
+that resolve to the same category after a merge. Earlier judgments remain
+visible and require explicit reconfirmation before serving as retrieval
+examples. The workspace runs without a model. Press Ctrl+C to stop it.
 
 Transfer annotations with a dedicated bundle:
 
@@ -234,8 +241,8 @@ copy-me export engineer-annotations --mode annotations --person engineer
 copy-me import /path/to/engineer-annotations --person engineer
 ```
 
-The annotation bundle preserves category IDs, decisions, review status,
-provenance, timestamps, and source references. Transfer the evidence bundle as
+The annotation bundle preserves category IDs and merges, definition fingerprints,
+notes, positions, decisions, review and inspection states, and source references. Transfer the evidence bundle as
 well to browse the original material on the receiving machine. Annotation
 bundles carry human-authored definitions, examples, notes, and locations as
 written, so share them as private project data.
@@ -309,23 +316,23 @@ the input format version identify the cached vectors.
 ```sh
 copy-me semantic evaluate engineer --limit-changes 250 --seed 72 --top-k 3 > evaluation.json
 copy-me annotate engineer --review-plan evaluation.json
+copy-me semantic evaluate engineer --review-plan evaluation.json > results.json
 ```
 
 The evaluator samples changes proportionally by repository and holds out
-whole PRs or MRs. It compares the original input representation with the
-current one under the same taxonomy and thresholds. It reports separate
-results for common targets, evidence types, and the added hunk targets.
-The evaluation review workspace shows the held-out split with machine
-suggestions hidden. Use **All collected evidence** in that workspace if you
-want to review sampled changes outside the selected profile. Pass
-`--review-split training` to label the training split, then repeat evaluation
-with the same seed and sample size. Confirmed and rejected human relevance
-judgments supply the reference labels.
-Unknown pairs are excluded from precision and recall. Quality metrics remain
-null until there are enough judgments. Annotation throughput is estimated
-from recorded actions within review sessions and remains null without
-usable intervals. The command can populate both vector caches. Pass
-`--cached-only` to evaluate the already indexed subset.
+whole PRs or MRs. It defaults to changes involving the target profile. Use
+`--scope all` for a wider sample. Reusing the report keeps the PR IDs, source
+versions, taxonomy, model settings, and thresholds fixed. Changed or missing
+source evidence, changed category meanings, or a different model configuration
+stop replay. Stage 3.1 reports predate those snapshots and need a new plan.
+
+The review workspace shows the held-out split with machine suggestions hidden.
+Pass `--review-split training` to label the training split. Ordinary judgments
+assess explicit category pairs. Use **Record exhaustive review** only after
+assessing every active category in the plan. Unassigned categories then count
+as negatives for that target while its evidence, taxonomy, and judgments
+remain current. Quality metrics remain unavailable without enough judgments.
+Use `--cached-only` to replay a plan using its complete existing vector cache.
 
 ## Local HTML dashboard
 

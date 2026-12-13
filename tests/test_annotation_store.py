@@ -75,7 +75,7 @@ class AnnotationStoreTests(unittest.TestCase):
 
                 self.assertEqual(len(list(store.filter_evidence(db, "engineer", status="unreviewed"))), 7)
                 store.set_annotation(db, "engineer", change_id, thread.id, custom, "confirmed",
-                                     note="Team discussed rollback", location="First reply")
+                                     note="Team discussed rollback", location="First reply", position="supports")
                 store.set_annotation(db, "engineer", change_id, thread.id, "reversibility", "rejected")
                 store.set_annotation(db, "engineer", change_id, thread.id, "kiss", "unreviewed")
                 store.set_annotation(db, "engineer", change_id, file.id, "failure-modes", "confirmed")
@@ -97,7 +97,7 @@ class AnnotationStoreTests(unittest.TestCase):
                           if row["effective_category"] == "reversibility"]
                 self.assertEqual({row["decision"] for row in merged}, {"confirmed", "rejected"})
                 self.assertEqual([row["target_id"] for row in store.filter_evidence(
-                    db, "engineer", status="complete", category="reversibility")], [thread.id])
+                    db, "engineer", status="complete", category="reversibility")], [])
 
                 with db:
                     self.assertEqual(records.save_change(db, change), "unchanged")
@@ -113,11 +113,15 @@ class AnnotationStoreTests(unittest.TestCase):
                 self.assertGreater(result["new"], 0)
                 self.assertEqual(result["conflicting"], 0)
                 self.assertEqual(list(store.get_annotations(db, "mapped", change_id)), expected)
+                self.assertEqual(store.change_reviews(db, "mapped", change_id)[thread.id]["status"], "complete")
+                self.assertEqual(store.category_registry(db)[custom]["merged_into"], "reversibility")
                 repeated = import_bundle(db, bundle, "mapped")
                 self.assertEqual(repeated["new"] + repeated["updated"] + repeated["conflicting"], 0)
                 import_bundle(db, root / "evidence")
                 self.assertEqual([row["target_id"] for row in store.filter_evidence(
-                    db, "mapped", category=custom, status="complete")], [thread.id])
+                    db, "mapped", category=custom, status="complete")], [])
+                restored = store.target_for(db, change_id, thread.id)
+                self.assertEqual(store.decision_conflicts(restored.fingerprint, expected), {"reversibility"})
                 self.assertTrue(next(store.filter_evidence(db, "mapped", category="failure-modes"))["stale"])
                 store.set_annotation(db, "mapped", change_id, file.id, "failure-modes", "rejected")
                 conflicts = import_bundle(db, bundle, "mapped")

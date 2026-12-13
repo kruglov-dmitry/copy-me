@@ -115,3 +115,25 @@ targets, the uncategorized counts were 78 and 160. The new representation
 also covered 249 held-out hunks. Neither representation generated an automatic
 label at 0.76. The sample had zero human judgments or review sessions, so
 precision, recall, top-k quality, and annotation throughput were unavailable.
+
+## Stage 3.2 annotation validity
+
+Judgments store a fingerprint of the semantic category definition. The
+fingerprint uses normalized descriptions, aliases, and examples, with the
+name serving as the definition when a description is absent. Registry groups,
+whitespace, and reordering examples preserve validity. Existing judgments
+with unknown definitions are retained for re-review. Opposing decisions
+under a merged category are excluded from both retrieval labels until resolved.
+
+Evidence completion and whole-change inspection are independent. An exhaustive
+review records both the taxonomy and the relevance judgments at the time of
+review. Evaluation uses those markers to infer irrelevant categories only
+when the recorded scope still matches. Annotation bundles retain decisions,
+definition fingerprints, and review and inspection markers. A SQLite backup
+also retains the local undo journal and cursor.
+
+The evaluation report contains a checksummed manifest with the scoped training
+and held-out PR IDs, source fingerprints, taxonomy snapshot, ranking settings,
+and local model identity. Replay validates the snapshot and uses its recorded
+settings. Reproducing an old evaluation requires the original collected
+evidence and taxonomy, usually from a retained database backup or bundle.

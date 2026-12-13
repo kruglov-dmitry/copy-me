@@ -135,7 +135,7 @@ class StabilizedReviewTests(unittest.TestCase):
     def test_queue_pages_over_actionable_items_and_explicit_reopening(self):
         with tempfile.TemporaryDirectory() as work, closing(connect(Path(work) / "db")) as db:
             changes = sorted((fixture(number) for number in range(1, 21)), key=lambda change: change["id"])
-            options = semantic.thresholds({})
+            options = {**semantic.thresholds({}), "algorithm": semantic.RANKING_VERSION}
             category = next(item for item in store.categories(db) if item["key"] == "dry")
             candidate = {"category": category["key"], "category_hash": semantic.category_signature(category),
                          "score": .8, "cosine": .8, "machine": True}

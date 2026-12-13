@@ -16,7 +16,7 @@ from .records import canonical, opaque
 
 BASELINE_VERSION = "evidence-v1"
 INPUT_VERSION = "evidence-v2"
-RANKING_VERSION = "cosine-retrieval-v2"
+RANKING_VERSION = "cosine-retrieval-v3"
 WINDOW = 192
 MAX_WINDOWS = 8
 BATCH = 16
@@ -356,16 +356,15 @@ def examples_for(db, person, metadata, registry, *, training_changes=None):
     examples, decisions = defaultdict(list), defaultdict(set)
     reviews = {(target, fingerprint) for target, fingerprint in db.execute(
         "SELECT target_id,fingerprint FROM evidence_reviews WHERE person=? AND status='irrelevant'", (person,))}
-    for target, key, decision, fingerprint in db.execute("""SELECT target_id,category_key,decision,fingerprint
-        FROM evidence_annotations WHERE person=? AND relevance_reviewed=1 AND decision IN ('confirmed','rejected')""", (person,)):
-        category = store.canonical_category(registry, key)
-        index = locations.get(target)
-        if index is None or fingerprint != metadata[index][3]:
+    for target, rows in store.annotations_by_target(db, person, registry, targets=locations).items():
+        index = locations[target]
+        fingerprint = metadata[index][3]
+        decisions[target].update(item["effective_category"] for item in store.usable_decisions(fingerprint, rows))
+        decisions[target].update(store.decision_conflicts(fingerprint, rows))
+        if (target, fingerprint) in reviews or (training_changes is not None and metadata[index][1] not in training_changes):
             continue
-        decisions[target].add(category)
-        if ((target, fingerprint) not in reviews
-                and (training_changes is None or metadata[index][1] in training_changes)):
-            examples[category, decision].append(index)
+        for item in store.usable_decisions(fingerprint, rows):
+            examples[item["effective_category"], item["decision"]].append(index)
     return examples, decisions
 
 
@@ -456,6 +455,9 @@ def classify(db, person, encoder, settings, *, progress=report):
     irrelevant = set(db.execute(
         "SELECT target_id,fingerprint FROM evidence_reviews WHERE person=? AND status='irrelevant'", (person,),
     ))
+    # A saved completion cannot close a target whose source or category judgments need re-review.
+    judgments = store.annotations_by_target(db, person, registry, targets={key[0] for key in closed})
+    closed = {key for key in closed if not store.needs_review(key[1], judgments.get(key[0], []))}
     rows, counts = [], Counter()
     last_report = started
     for start in range(0, len(metadata), 128):

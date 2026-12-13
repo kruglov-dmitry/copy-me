@@ -84,6 +84,7 @@ def eligible_categories(db, person, change, target, registry, candidates, decisi
     if status in {"complete", "irrelevant"}:
         return set()
     prior = {item["effective_category"] for item in store.current_decisions(target, decisions)}
+    prior.update(store.decision_conflicts(target.fingerprint, decisions))
     return set(candidates) - prior
 
 
@@ -161,7 +162,7 @@ def detail_suggestions(db, person, change_id, targets, token, human):
     run = run_info(db, person)
     if run is None:
         return {}
-    if run[1] != semantic.INPUT_VERSION:
+    if run[1] != semantic.INPUT_VERSION or json.loads(run[3]).get("algorithm") != semantic.RANKING_VERSION:
         return {target: "<p>Update the semantic index and run suggestions again.</p>" for target in targets}
     model, version, time, settings = run
     settings = json.loads(settings)
@@ -218,7 +219,7 @@ def queue(db, person, state, offset, token, feedback="", *, identities=None):
     links = " · ".join(f'<a href="/suggestions?state={key}{text(scope)}">{text(label)}</a>'
                        for key, label in STATES.items())
     run = run_info(db, person)
-    if not run or run[1] != semantic.INPUT_VERSION:
+    if not run or run[1] != semantic.INPUT_VERSION or json.loads(run[3]).get("algorithm") != semantic.RANKING_VERSION:
         return f'<p>{links}</p><p>Run semantic index and semantic suggest to populate this queue.</p>'
     settings = json.loads(run[3])
     rows = db.execute("""SELECT target_id,change_id,source_hash,candidates

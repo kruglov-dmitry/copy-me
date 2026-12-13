@@ -6,19 +6,20 @@ from urllib.parse import urlencode
 from . import annotation_store as store
 from .dashboard import text
 from .evidence_targets import Attribution
-from .records import canonical, saved_identities
+from .records import canonical, comment_id, saved_identities
 
 
 PAGE_SIZE = 25
 KINDS = {"change": "Changes", "thread": "Threads", "comment": "Comments and reviews",
          "file": "Files", "hunk": "Diff hunks"}
 STATUSES = {"unreviewed": "Unreviewed", "partial": "Partial review", "complete": "Fully reviewed",
-            "irrelevant": "Irrelevant", "rereview": "Needs re-review"}
+            "irrelevant": "Irrelevant", "rereview": "Needs re-review",
+            "conflict": "Category conflicts", "inspected": "PR inspected", "uninspected": "PR inspection pending"}
 
 
 def filters_for(db, person, params):
     row = db.execute("SELECT filters FROM annotation_workspace WHERE person=?", (person,)).fetchone()
-    filters = json.loads(row[0]) if row else {"scope": "profile"}
+    filters = json.loads(row[0]) if row else {"scope": "profile", "kind": "change"}
     if "filter" in params:
         filters = {name: params.get(name, [""])[0] for name in ("q", "scope", "category", "status", "kind")}
         filters["q"] = filters["q"][:200]
@@ -64,7 +65,7 @@ def browse(db, person, configuration, filters, *, boundary=None, reverse=False, 
     category = filters.get("category")
     if category:
         category = store.canonical_category(registry, category)
-    scope_all = filters.get("scope") == "all" or configuration is None
+    scope_all = filters.get("scope") == "all" or configuration is None or selection is not None
     identities = saved_identities(db, person, configuration or {})
     kind, status = filters.get("kind"), filters.get("status")
     query = filters.get("q", "").casefold().split()
@@ -86,7 +87,7 @@ def browse(db, person, configuration, filters, *, boundary=None, reverse=False, 
             WHERE a.person=? AND a.change_id=c.id AND a.decision='confirmed'
               AND a.relevance_reviewed=1 AND a.category_key IN ({placeholders}))""")
         parameters.extend((person, *sources))
-    elif status in {"partial", "complete", "irrelevant", "rereview"}:
+    elif status in {"partial", "complete", "irrelevant", "rereview", "conflict"}:
         predicates.append("""(EXISTS (SELECT 1 FROM evidence_annotations a WHERE a.person=? AND a.change_id=c.id)
                        OR EXISTS (SELECT 1 FROM evidence_reviews r WHERE r.person=? AND r.change_id=c.id))""")
         parameters.extend((person, person))
@@ -107,33 +108,49 @@ def browse(db, person, configuration, filters, *, boundary=None, reverse=False, 
             decisions.setdefault(item["target_id"], []).append(item)
         reviews = store.change_reviews(db, person, change)
         targets = {target.id: target for target in store.evidence_targets(change, payload)}
-        identifiers = set(targets)
+        # Follow the same PR, thread-with-replies, file-and-hunks order as the detail page.
+        identifiers = [change]
+        for target in targets.values():
+            if target.kind == "thread":
+                identifiers.append(target.id)
+                identifiers.extend(comment_id(change, group, item["id"]) for group, item in target.source)
+        identifiers.extend(target.id for target in targets.values() if target.kind in {"file", "hunk"})
         if status == "rereview" and not kind and not category:
-            identifiers.update(reviews.keys() | decisions.keys())
-        for identifier in sorted(identifiers, reverse=reverse):
-            if boundary and change == boundary[0] and (
-                (reverse and identifier >= boundary[1]) or (not reverse and identifier <= boundary[1])
-            ):
+            identifiers.extend(sorted((reviews.keys() | decisions.keys()) - targets.keys()))
+        if status in {"inspected", "uninspected"}:
+            inspected = db.execute("SELECT fingerprint FROM evidence_inspections WHERE person=? AND change_id=?",
+                                   (person, change)).fetchone()
+            fresh = inspected and inspected[0] == targets[change].fingerprint
+            if (status == "inspected") != bool(fresh):
                 continue
+            identifiers = [change]
+        if reverse:
+            identifiers.reverse()
+        if boundary and change == boundary[0] and boundary[1] in identifiers:
+            identifiers = identifiers[identifiers.index(boundary[1]) + 1:]
+        for identifier in identifiers:
             target = targets.get(identifier)
             if target is None:
                 if all(word in description.casefold() for word in query):
                     yield change, identifier, description, "Unavailable target", "rereview", "Stored review retained"
                 continue
-            if kind and kind != target.kind:
+            if kind and kind != target.kind and status not in {"inspected", "uninspected"}:
                 continue
             human = decisions.get(target.id, [])
             if category and not any(item["effective_category"] == category and item["decision"] == "confirmed"
                                     for item in store.current_decisions(target, human)):
                 continue
             state, stale = store.review_summary(target, human, reviews.get(target.id))
-            if status and status != ("rereview" if stale else state):
+            if status == "conflict" and not store.decision_conflicts(target.fingerprint, human):
+                continue
+            if status and status not in {"inspected", "uninspected", "conflict", "rereview" if stale else state}:
                 continue
             if query:
                 body = f"{description}\n{searchable_source(target)}".casefold()
                 if not all(word in body for word in query):
                     continue
-            yield change, target.id, description, target.kind, ("rereview" if stale else state), attribution.label(target)
+            display_status = status if status in {"inspected", "uninspected", "conflict"} else ("rereview" if stale else state)
+            yield change, target.id, description, target.kind, display_status, attribution.label(target)
 
 
 def next_target(db, person, configuration, filters, change, target, *, reverse=False, selection=None):
@@ -152,7 +169,8 @@ def select(name, choices, current, *, placeholder=None):
 
 def stats(db, person):
     counts = dict(db.execute("SELECT status,count(*) FROM evidence_reviews WHERE person=? GROUP BY status", (person,)))
-    return (f'{counts.get("complete", 0)} recorded complete · {counts.get("irrelevant", 0)} marked irrelevant · '
+    inspections = db.execute("SELECT count(*) FROM evidence_inspections WHERE person=?", (person,)).fetchone()[0]
+    return (f'{inspections} PR inspections recorded · {counts.get("complete", 0)} recorded complete · {counts.get("irrelevant", 0)} marked irrelevant · '
             f'{counts.get("partial", 0)} explicitly partial')
 
 

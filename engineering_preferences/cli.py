@@ -275,6 +275,8 @@ def main(argv=None):
     evaluating.add_argument("--seed", type=int, default=72)
     evaluating.add_argument("--top-k", type=positive, default=3)
     evaluating.add_argument("--minimum-judgments", type=positive, default=10)
+    evaluating.add_argument("--scope", choices=("profile", "all"), default="profile")
+    evaluating.add_argument("--review-plan", type=Path, help="Reuse a frozen split and evaluation configuration")
     evaluating.add_argument("--cached-only", action="store_true", help="Evaluate only vectors already in the index")
     analysis = commands.add_parser("analyze", help="Extract and consolidate observations")
     analysis.add_argument("person")
@@ -334,19 +336,14 @@ def main(argv=None):
         database_path = args.config.parent / config.get("database", "evidence.sqlite3")
         if args.command == "annotate":
             from .annotations import run
-            from .annotation_store import DIGEST
+            from .semantic_evaluation import read_plan
 
             person_config(config, args.person)
-            selection = None
+            plan = None
             if args.review_plan:
-                report = json.loads(args.review_plan.read_text(encoding="utf-8"))
-                plan = report.get("review_plan") if isinstance(report, dict) else None
-                selection = plan.get(args.review_split) if isinstance(plan, dict) else None
-                if (not isinstance(selection, list) or report.get("person") != args.person
-                        or any(not isinstance(key, str) or not DIGEST.fullmatch(key) for key in selection)):
-                    raise ValueError("Select an evaluation report and split for this profile.")
-                selection = set(selection)
-            run(database_path, args.person, config=config, config_directory=args.config.parent, selection=selection)
+                plan = read_plan(json.loads(args.review_plan.read_text(encoding="utf-8")), args.person)
+            run(database_path, args.person, config=config, config_directory=args.config.parent,
+                plan=plan, split=args.review_split)
             return 0
         with closing(connect(database_path)) as database:
             if args.command == "semantic":
@@ -365,7 +362,10 @@ def main(argv=None):
 
                             result = evaluate(database, args.person, encoder, semantic.thresholds(config),
                                               limit=args.limit_changes, seed=args.seed, k=args.top_k,
-                                              minimum=args.minimum_judgments, build_index=not args.cached_only)
+                                              minimum=args.minimum_judgments, build_index=not args.cached_only,
+                                              configuration=person_config(config, args.person), scope=args.scope,
+                                              report=json.loads(args.review_plan.read_text(encoding="utf-8"))
+                                              if args.review_plan else None)
                         else:
                             result = semantic.status(database, args.person, encoder)
                 except KeyboardInterrupt:

@@ -20,8 +20,9 @@ DIGEST = re.compile(r"[0-9a-f]{64}")
 CATEGORY_FIELDS = ("key", "label", "description", "category_group", "aliases",
                    "positive_examples", "negative_examples", "archived", "merged_into", "updated_at")
 DECISION_FIELDS = ("change_id", "target_id", "category_key", "decision", "updated_at",
-                   "note", "location", "fingerprint", "provenance", "position", "relevance_reviewed")
-REVIEW_FIELDS = ("change_id", "target_id", "status", "fingerprint", "provenance", "updated_at", "relevance_reviewed")
+                   "note", "location", "fingerprint", "provenance", "position", "relevance_reviewed", "definition")
+REVIEW_FIELDS = ("change_id", "target_id", "status", "fingerprint", "provenance", "updated_at", "relevance_reviewed", "taxonomy", "judgments")
+INSPECTION_FIELDS = ("change_id", "fingerprint", "provenance", "updated_at")
 SEED_VERSION = "annotation_taxonomy_v1"
 POSITION_VALUES = {"", "supports", "challenges", "mixed"}
 
@@ -60,6 +61,14 @@ def target_for(db, change_id, target_id):
             if target.id == target_id:
                 return target
     raise ValueError("This evidence target is unavailable.")
+
+
+def check_change_version(db, change_id, version):
+    if version is not None:
+        row = db.execute("SELECT provider,host,repository,number,payload FROM changes WHERE id=?",
+                         (change_id,)).fetchone()
+        if not row or opaque(*row) != version:
+            raise ValueError("This change differs from the frozen review plan.")
 
 
 def now():
@@ -114,7 +123,7 @@ def migrate_v1(db):
         db.execute("INSERT INTO dataset_metadata VALUES (?, '1')", (SEED_VERSION,))
 
 
-def migrate(db):
+def migrate_v2(db):
     migrate_v1(db)
     version = "annotation_relevance_v2"
     if db.execute("SELECT 1 FROM dataset_metadata WHERE key=?", (version,)).fetchone():
@@ -142,6 +151,44 @@ def migrate(db):
                        (entry["description"], canonical(entry.get("negative_examples", [])),
                         canonical(entry.get("positive_examples", [])), entry["key"], entry["label"]))
         db.execute("INSERT INTO dataset_metadata VALUES (?, '1')", (version,))
+
+
+def migrate(db):
+    migrate_v2(db)
+    version = "annotation_definitions_v3"
+    if db.execute("SELECT 1 FROM dataset_metadata WHERE key=?", (version,)).fetchone():
+        return
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        if db.execute("SELECT 1 FROM dataset_metadata WHERE key=?", (version,)).fetchone():
+            return
+        db.execute("ALTER TABLE evidence_annotations ADD COLUMN definition TEXT")
+        db.execute("ALTER TABLE evidence_reviews ADD COLUMN taxonomy TEXT")
+        db.execute("ALTER TABLE evidence_reviews ADD COLUMN judgments TEXT")
+        db.execute("""CREATE TABLE evidence_inspections (
+            person TEXT NOT NULL, change_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
+            provenance TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(person,change_id)
+        )""")
+        db.execute("INSERT INTO dataset_metadata VALUES (?, '1')", (version,))
+
+
+def definition_fingerprint(entry):
+    """Treat presentation and whitespace as cosmetic; require review for changed meaning."""
+    description = " ".join(entry["description"].split())
+    # Without a written definition the name itself supplies the meaning.
+    meaning = description or " ".join(entry["label"].casefold().split())
+    examples = [
+        sorted({" ".join(value.split()) for value in entry[field] if value.strip()})
+        for field in ("aliases", "positive_examples", "negative_examples")
+    ]
+    return opaque("category-definition-v1", meaning, *examples)
+
+
+def taxonomy_fingerprint(registry):
+    return opaque("taxonomy-v1", {
+        key: (definition_fingerprint(entry), entry["archived"], entry["merged_into"])
+        for key, entry in registry.items()
+    })
 
 
 def category_values(entry):
@@ -233,10 +280,25 @@ def human_provenance(db):
     return "human:" + db.execute("SELECT value FROM dataset_metadata WHERE key='instance_id'").fetchone()[0]
 
 
+ACTION_KEYS = {
+    "evidence_annotations": ("change_id", "target_id", "category_key"),
+    "evidence_reviews": ("change_id", "target_id"),
+    "evidence_inspections": ("change_id",),
+}
+
+
+def _state_where(table):
+    return " AND ".join(f"{key}=?" for key in ("person", *ACTION_KEYS[table]))
+
+
 def _state_row(db, table, person, keys):
-    fields = ("change_id", "target_id", "category_key") if table == "evidence_annotations" else ("change_id", "target_id")
-    where = " AND ".join(f"{key}=?" for key in ("person", *fields))
-    return db.execute(f"SELECT * FROM {table} WHERE {where}", (person, *keys)).fetchone()
+    return db.execute(f"SELECT * FROM {table} WHERE {_state_where(table)}", (person, *keys)).fetchone()
+
+
+def _restore_shape(table, row):
+    fields = {"evidence_annotations": DECISION_FIELDS, "evidence_reviews": REVIEW_FIELDS,
+              "evidence_inspections": INSPECTION_FIELDS}[table]
+    return tuple(row) + (None,) * (len(fields) + 1 - len(row))
 
 
 def remember(db, person, changes):
@@ -257,18 +319,16 @@ def undo_review(db, person, *, selection=None):
         else:
             return None
         for table, keys, _, after in changes:
-            if _state_row(db, table, person, keys) != tuple(after):
+            if _state_row(db, table, person, keys) != _restore_shape(table, after):
                 raise ValueError("This decision has changed since the action was recorded.")
         for table, keys, before, _ in reversed(changes):
-            if table == "evidence_annotations":
-                where = "person=? AND change_id=? AND target_id=? AND category_key=?"
-            else:
-                where = "person=? AND change_id=? AND target_id=?"
-            db.execute(f"DELETE FROM {table} WHERE {where}", (person, *keys))
+            db.execute(f"DELETE FROM {table} WHERE {_state_where(table)}", (person, *keys))
             if before:
+                before = _restore_shape(table, before)
                 db.execute(f"INSERT INTO {table} VALUES ({','.join('?' for _ in before)})", before)
         db.execute("UPDATE annotation_actions SET undone=1 WHERE id=?", (event_id,))
-        return changes[0][1][:2]
+        keys = changes[0][1]
+        return keys[:2] if len(keys) >= 2 else [keys[0], keys[0]]
 
 
 def annotation_at(db, person, change_id, target, category, decision, provenance, *,
@@ -277,41 +337,53 @@ def annotation_at(db, person, change_id, target, category, decision, provenance,
         raise ValueError("Choose a valid relevance decision and position.")
     table, keys = "evidence_annotations", (change_id, target.id, category)
     prior = _state_row(db, table, person, keys)
-    entry = db.execute("SELECT archived FROM evidence_categories WHERE key=?", (category,)).fetchone()
-    if not entry or (entry[0] and not prior):
+    entry = next((entry for entry in categories(db) if entry["key"] == category), None)
+    if not entry or (entry["archived"] and not prior):
         raise ValueError("Select an active category.")
-    row = (person, *keys, decision, now(), note if note is not None else (prior[6] if prior else ""),
-           location if location is not None else (prior[7] if prior else ""), target.fingerprint, provenance,
-           position if position is not None else (prior[10] if prior else ""), 1)
-    db.execute("""INSERT INTO evidence_annotations VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+    metadata = dict(zip(("person", *DECISION_FIELDS), prior or ()))
+    row = (person, *keys, decision, now(), note if note is not None else metadata.get("note", ""),
+           location if location is not None else metadata.get("location", ""), target.fingerprint, provenance,
+           position if position is not None else metadata.get("position", ""), 1, definition_fingerprint(entry))
+    db.execute("""INSERT INTO evidence_annotations VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(person,change_id,target_id,category_key) DO UPDATE SET
         decision=excluded.decision, updated_at=excluded.updated_at, note=excluded.note,
         location=excluded.location, fingerprint=excluded.fingerprint, provenance=excluded.provenance,
-        position=excluded.position, relevance_reviewed=excluded.relevance_reviewed""", row)
+        position=excluded.position, relevance_reviewed=excluded.relevance_reviewed, definition=excluded.definition""", row)
     return table, keys, prior, row
 
 
-def review_at(db, person, change_id, target, status, provenance):
+def review_at(db, person, change_id, target, status, provenance, *, taxonomy=None, judgments=None):
     if status not in REVIEW_STATES:
         raise ValueError("Choose a valid evidence review status.")
     table, keys = "evidence_reviews", (change_id, target.id)
     prior = _state_row(db, table, person, keys)
-    row = (person, *keys, status, target.fingerprint, provenance, now(), 1)
-    db.execute("""INSERT INTO evidence_reviews VALUES (?,?,?,?,?,?,?,?)
+    row = (person, *keys, status, target.fingerprint, provenance, now(), 1, taxonomy, judgments)
+    db.execute("""INSERT INTO evidence_reviews VALUES (?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(person,change_id,target_id) DO UPDATE SET status=excluded.status,
         fingerprint=excluded.fingerprint,provenance=excluded.provenance,updated_at=excluded.updated_at,
-        relevance_reviewed=excluded.relevance_reviewed""", row)
+        relevance_reviewed=excluded.relevance_reviewed, taxonomy=excluded.taxonomy, judgments=excluded.judgments""", row)
     return table, keys, prior, row
 
 
 def save_review_action(db, person, change_id, target_id, categories=(), *, decision="confirmed",
-                       note=None, location=None, position=None, status=None, expected=None, new_category=""):
+                       note=None, location=None, position=None, status=None, expected=None, new_category="",
+                       exhaustive=None, expected_definitions=None, change_version=None):
     with db:
         db.execute("BEGIN IMMEDIATE")
+        check_change_version(db, change_id, change_version)
         target = target_for(db, change_id, target_id)
         if expected is not None and expected != target.fingerprint:
             raise ValueError("Source evidence changed. Reload it before saving.")
+        if expected_definitions is not None:
+            if not isinstance(expected_definitions, dict):
+                raise ValueError("Invalid category definition fingerprints.")
+            registry = category_registry(db)
+            if any(key not in registry or expected_definitions.get(key) != definition_fingerprint(registry[key])
+                   for key in categories):
+                raise ValueError("A category definition changed. Reload it before saving.")
         if new_category.strip():
+            if exhaustive:
+                raise ValueError("Create categories outside an exhaustive evaluation review.")
             categories = [*categories, _save_category(db, new_category)]
         provenance = human_provenance(db)
         changes = [
@@ -319,12 +391,24 @@ def save_review_action(db, person, change_id, target_id, categories=(), *, decis
                           note=note, location=location, position=position)
             for key in dict.fromkeys(categories)
         ]
-        if status:
+        if exhaustive:
+            registry = category_registry(db)
+            if taxonomy_fingerprint(registry) != exhaustive:
+                raise ValueError("The evaluation taxonomy changed. Reload the review plan.")
+            decisions = [item for item in annotations_for_change(db, person, change_id, registry)
+                         if item["target_id"] == target_id]
+            unknown = any(item["decision"] == "unreviewed"
+                          and not registry.get(item["category_key"], {}).get("archived", True) for item in decisions)
+            if review_summary(target, decisions, None)[1] or unknown:
+                raise ValueError("Resolve stale, conflicting, or explicitly unreviewed judgments first.")
+            changes.append(review_at(db, person, change_id, target, "complete", provenance,
+                                     taxonomy=exhaustive, judgments=judgment_fingerprint(decisions)))
+        elif status:
             changes.append(review_at(db, person, change_id, target, status, provenance))
         remember(db, person, changes)
 
 
-def set_annotation(db, person, change_id, target_id, category, decision, *, note="", location="", position=""):
+def set_annotation(db, person, change_id, target_id, category, decision, *, note=None, location=None, position=None):
     save_review_action(db, person, change_id, target_id, [category], decision=decision,
                        note=note, location=location, position=position)
 
@@ -337,9 +421,12 @@ def mark_irrelevant(db, person, change_id, target_id):
     set_review(db, person, change_id, target_id, "irrelevant")
 
 
+def category_registry(db):
+    return {entry["key"]: entry for entry in categories(db)}
+
+
 def get_annotations(db, person, change_id):
-    registry = {entry["key"]: entry for entry in categories(db)}
-    yield from annotations_for_change(db, person, change_id, registry)
+    yield from annotations_for_change(db, person, change_id, category_registry(db))
 
 
 def annotations_for_change(db, person, change_id, registry):
@@ -347,16 +434,70 @@ def annotations_for_change(db, person, change_id, registry):
                              WHERE person=? AND change_id=? ORDER BY target_id,category_key""",
                           (person, change_id)):
         decision = dict(zip(DECISION_FIELDS, row))
-        key = decision["category_key"]
-        decision["effective_category"] = canonical_category(registry, key)
-        decision["label"] = registry.get(key, {}).get("label", key)
-        yield decision
+        yield describe_decision(decision, registry)
+
+
+def annotations_by_target(db, person, registry, *, targets=None):
+    results = {}
+    for row in db.execute(f"SELECT {','.join(DECISION_FIELDS)} FROM evidence_annotations WHERE person=?", (person,)):
+        if targets is None or row[1] in targets:
+            results.setdefault(row[1], []).append(describe_decision(dict(zip(DECISION_FIELDS, row)), registry))
+    return results
+
+
+def describe_decision(decision, registry):
+    key = decision["category_key"]
+    canonical_key = canonical_category(registry, key)
+    entry, destination = registry.get(key), registry.get(canonical_key)
+    fingerprint = decision["definition"]
+    return {**decision, "effective_category": canonical_key,
+            "label": entry["label"] if entry else key,
+            "definition_stale": not entry or fingerprint != definition_fingerprint(entry),
+            "redirect_stale": key != canonical_key and (
+                not destination or fingerprint != definition_fingerprint(destination))}
+
+
+def source_decisions(fingerprint, decisions):
+    return [item for item in decisions
+            if item["fingerprint"] == fingerprint and item.get("relevance_reviewed", 0)
+            and not item.get("definition_stale") and item["decision"] != "unreviewed"]
+
+
+def decision_conflicts(fingerprint, decisions):
+    labels = {}
+    for item in decisions:
+        if item["fingerprint"] == fingerprint and item["decision"] != "unreviewed":
+            labels.setdefault(item["effective_category"], set()).add(item["decision"])
+    return {key for key, values in labels.items() if len(values) > 1}
 
 
 def current_decisions(target, decisions):
-    return [item for item in decisions
-            if item["fingerprint"] == target.fingerprint and item.get("relevance_reviewed", 0)
-            and item["decision"] != "unreviewed"]
+    return usable_decisions(target.fingerprint, decisions)
+
+
+def usable_decisions(fingerprint, decisions):
+    conflicts = decision_conflicts(fingerprint, decisions)
+    return [item for item in source_decisions(fingerprint, decisions)
+            if not item.get("redirect_stale") and item["effective_category"] not in conflicts]
+
+
+def judgment_fingerprint(decisions):
+    return opaque("exhaustive-judgments-v1", sorted(
+        (item["category_key"], item["decision"], item["definition"], item["fingerprint"]) for item in decisions
+    ))
+
+
+def exhaustive_current(fingerprint, decisions, review, taxonomy):
+    return bool(review and review["status"] == "complete" and review["fingerprint"] == fingerprint
+                and review.get("taxonomy") == taxonomy and review.get("judgments") == judgment_fingerprint(decisions))
+
+
+def needs_review(fingerprint, decisions):
+    return bool(decision_conflicts(fingerprint, decisions)) or any(
+        (item["fingerprint"] != fingerprint or not item.get("relevance_reviewed", 0)
+         or item.get("definition_stale") or item.get("redirect_stale"))
+        and item["decision"] != "unreviewed" for item in decisions
+    )
 
 
 def review_summary(target, decisions, review):
@@ -370,17 +511,32 @@ def review_summary(target, decisions, review):
         item["fingerprint"] == fingerprint and item["decision"] == "unreviewed"
         and parse_date(item["updated_at"]) > parse_date(review["updated_at"]) for item in decisions
     )
-    stale = bool(review and not current_review) or any(
-        (item["fingerprint"] != fingerprint or not item.get("relevance_reviewed", 0))
-        and item["decision"] != "unreviewed" for item in decisions
-    )
-    if current_review and not reopened and review["status"] in {"complete", "irrelevant"}:
-        return review["status"], False
+    stale = bool(review and not current_review) or needs_review(fingerprint, decisions)
+    if current_review and review["status"] == "irrelevant":
+        return "irrelevant", False
     if stale:
         return "partial", True
+    if current_review and not reopened and review["status"] in {"complete", "irrelevant"}:
+        return review["status"], False
     if current_review and review["status"] == "partial":
         return "partial", False
     return ("partial" if current_decisions(target, decisions) else "unreviewed"), False
+
+
+def inspect_change(db, person, change_id, *, expected=None, change_version=None):
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        check_change_version(db, change_id, change_version)
+        target = target_for(db, change_id, change_id)
+        if expected is not None and expected != target.fingerprint:
+            raise ValueError("Source evidence changed. Reload it before recording inspection.")
+        table, keys = "evidence_inspections", (change_id,)
+        prior = _state_row(db, table, person, keys)
+        row = (person, change_id, target.fingerprint, human_provenance(db), now())
+        db.execute("""INSERT INTO evidence_inspections VALUES (?,?,?,?,?)
+            ON CONFLICT(person,change_id) DO UPDATE SET fingerprint=excluded.fingerprint,
+            provenance=excluded.provenance,updated_at=excluded.updated_at""", row)
+        remember(db, person, [(table, keys, prior, row)])
 
 
 def change_reviews(db, person, change_id):
@@ -420,6 +576,7 @@ def bundle_records(db, person, token):
     for kind, table, fields in (
         ("annotation", "evidence_annotations", DECISION_FIELDS),
         ("review", "evidence_reviews", REVIEW_FIELDS),
+        ("inspection", "evidence_inspections", INSPECTION_FIELDS),
     ):
         for row in db.execute(f"SELECT {','.join(fields)} FROM {table} WHERE person=? ORDER BY 1,2", (person,)):
             yield {"kind": kind, "data": {"person": token, **dict(zip(fields, row))}}
@@ -464,7 +621,8 @@ def import_decision(db, kind, item, person):
     item = {**item, "relevance_reviewed": item.get("relevance_reviewed", 0)}
     if item["relevance_reviewed"] not in (0, 1):
         raise ValueError("Invalid relevance review marker.")
-    for field in ("change_id", "target_id", "fingerprint"):
+    references = ("change_id", "fingerprint") if kind == "inspection" else ("change_id", "target_id", "fingerprint")
+    for field in references:
         value = item[field]
         if field == "fingerprint" and value is None:
             continue
@@ -474,14 +632,24 @@ def import_decision(db, kind, item, person):
         raise ValueError("Invalid annotation provenance.")
     updated = parse_date(item["updated_at"])
     if kind == "annotation":
-        item = {**item, "position": item.get("position", "")}
+        item = {**item, "position": item.get("position", ""), "definition": item.get("definition")}
+        if item["definition"] is not None and not (
+            isinstance(item["definition"], str) and DIGEST.fullmatch(item["definition"])
+        ):
+            raise ValueError("Invalid annotation definition fingerprint.")
         table, fields = "evidence_annotations", DECISION_FIELDS
         if (item["decision"] not in DECISIONS or item["position"] not in POSITION_VALUES
                 or not all(isinstance(item[field], str) for field in ("note", "location"))
                 or not db.execute("SELECT 1 FROM evidence_categories WHERE key=?", (item["category_key"],)).fetchone()):
             raise ValueError("Invalid category decision.")
         key_fields = fields[:3]
+    elif kind == "inspection":
+        table, fields, key_fields = "evidence_inspections", INSPECTION_FIELDS, INSPECTION_FIELDS[:1]
     else:
+        item = {**item, "taxonomy": item.get("taxonomy"), "judgments": item.get("judgments")}
+        if any(value is not None and not (isinstance(value, str) and DIGEST.fullmatch(value))
+               for value in (item["taxonomy"], item["judgments"])):
+            raise ValueError("Invalid exhaustive review fingerprints.")
         table, fields = "evidence_reviews", REVIEW_FIELDS
         if item["status"] not in REVIEW_STATES:
             raise ValueError("Invalid evidence review status.")

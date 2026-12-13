@@ -83,7 +83,7 @@ class SemanticWorkflow(unittest.TestCase):
                     ]
                     for item in examples:
                         records.save_change(db, item)
-                alpha = store.save_category(db, "Alpha")
+                alpha = store.save_category(db, "Alpha", description="The alpha concept")
                 beta = store.save_category(db, "Beta")
                 for item, decision in zip(examples, ("confirmed", "rejected")):
                     store.set_annotation(db, "engineer", item["id"], item["id"], alpha, decision)
@@ -110,7 +110,7 @@ class SemanticWorkflow(unittest.TestCase):
 
                 store.save_category(db, "Alpha updated", key=alpha)
                 self.assertTrue(semantic.category_matches(db, encoder, alpha))
-                self.assertEqual(encoder.batches[-1], ["Alpha updated"])
+                self.assertEqual(encoder.batches[-1], ["Alpha updated\nThe alpha concept"])
                 count = len(encoder.batches)
                 semantic.classify(db, "engineer", encoder, semantic.thresholds({}), progress=lambda _: None)
                 self.assertEqual(len(encoder.batches), count)
