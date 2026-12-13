@@ -9,12 +9,17 @@ import re
 import tempfile
 from uuid import uuid4
 
+from . import annotation_store
 from .records import all_changes, canonical, opaque, save_change
 
 
 VERSION = 1
 RECORDS = "records.jsonl.gz"
-KINDS = {"evidence": {"change", "identity"}, "observations": {"observation"}}
+KINDS = {
+    "evidence": {"change", "identity"},
+    "observations": {"observation"},
+    "annotations": {"category", "annotation", "review"},
+}
 OPAQUE_ID = re.compile(r"[0-9a-f]{64}")
 
 
@@ -54,10 +59,12 @@ def observation_records(db, person, token, include_metadata):
 
 
 def write_export(db, destination, mode, person=None, identities=(), include_metadata=False):
+    if mode not in KINDS:
+        raise ValueError("Unsupported dataset mode.")
     if destination.exists():
         raise ValueError(f"Export destination already exists: {destination}")
-    if mode == "observations" and not person:
-        raise ValueError("An observations export requires --person.")
+    if mode in {"observations", "annotations"} and not person:
+        raise ValueError(f"An {mode} export requires --person.")
     token = person_id(db, person) if person else None
     if mode == "evidence":
         def evidence():
@@ -65,8 +72,12 @@ def write_export(db, destination, mode, person=None, identities=(), include_meta
             for kind, host, value in sorted(identities):
                 yield {"kind": "identity", "data": {"person": token, "kind": kind, "host": host, "value": value}}
         records = evidence()
-    else:
+    elif mode == "observations":
         records = observation_records(db, person, token, include_metadata)
+    else:
+        with db:
+            db.execute("BEGIN")
+            records = list(annotation_store.bundle_records(db, person, token))
 
     destination.parent.mkdir(parents=True, exist_ok=True)
     stats = Counter()
@@ -85,7 +96,7 @@ def write_export(db, destination, mode, person=None, identities=(), include_meta
         manifest = {
             "format": "copy-me", "version": VERSION, "mode": mode, "records": RECORDS,
             "person": token, "counts": dict(stats), "sha256_jsonl": digest.hexdigest(),
-            "source_metadata": mode == "evidence" or include_metadata,
+            "source_metadata": mode in {"evidence", "annotations"} or include_metadata,
         }
         (staging / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
         staging.rename(destination)
@@ -117,6 +128,8 @@ def read_records(bundle, manifest):
 
 
 def import_record(db, kind, item, person, source_person):
+    if kind == "category":
+        return annotation_store.import_category(db, item)
     if kind == "change":
         if (not OPAQUE_ID.fullmatch(item["repository_id"])
                 or item["id"] != opaque("change", item["repository_id"], item["number"])
@@ -126,6 +139,8 @@ def import_record(db, kind, item, person, source_person):
         return save_change(db, item, imported=True)
     if not person or not source_person or item["person"] != source_person:
         raise ValueError("Map the dataset's person to a local person with --person.")
+    if kind in {"annotation", "review"}:
+        return annotation_store.import_decision(db, kind, item, person)
     if kind == "identity":
         if item["kind"] not in {"email", "github", "gitlab"}:
             raise ValueError("Invalid identity kind.")
@@ -175,8 +190,12 @@ def import_record(db, kind, item, person, source_person):
 
 def import_bundle(db, bundle, person=None):
     manifest = read_manifest(bundle)
+    if manifest["mode"] == "annotations" and not person:
+        raise ValueError("Map the dataset's person to a local person with --person.")
     counts = dict.fromkeys(("new", "updated", "unchanged", "conflicting"), 0)
     with db:
         for kind, item in read_records(bundle, manifest):
             counts[import_record(db, kind, item, person, manifest.get("person"))] += 1
+        if manifest["mode"] == "annotations":
+            annotation_store.validate_registry(db)
     return counts

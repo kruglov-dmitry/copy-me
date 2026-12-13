@@ -13,3 +13,38 @@ A local Python CLI turns GitHub PR history into an evidence-backed Markdown prof
 Each principle includes a description, rationale, applicability, known exceptions, supporting historical examples and actionable guidance for a coding agent. Supporting references travel from collection through the report so a reviewer can trace each claim. Report gaps in later-change context. Chronology alone establishes sequence.
 
 Keep credentials out of configuration committed to source control, caches and logs. Keep stored evidence local and send confidential code only to an authorized model provider.
+
+## Local evidence annotation
+
+`copy-me annotate <person>` serves a browser workspace on loopback using the
+dashboard stylesheet. It reads collected PR and MR payloads from SQLite and
+renders descriptions, comments, reviews, and stored file patches. Searching
+and annotating works directly against collected evidence.
+
+`evidence_categories` stores an editable vocabulary initialized from the
+packaged taxonomy. Categories retain their IDs through edits and archival.
+Merging records a redirect and preserves the source decisions under their
+original IDs. `evidence_annotations` keys a human decision by profile, change,
+target, and category. `evidence_reviews` tracks review completeness and
+irrelevance independently of category decisions. Both retain an evidence
+fingerprint, origin, and modification time.
+
+Targets are derived from existing payloads. A change uses its provider-aware
+change ID, threads use analysis context IDs, and comments and reviews use
+synthesis citation IDs. A file diff uses the change ID and destination path.
+Hunk locations are stored with the decision. A filename change that removes
+the old path leaves that target unavailable while preserving its decisions.
+SQLite migrates existing databases on open. Collection and LLM observations
+continue using their own tables.
+
+Annotation bundles use the same checksummed transport as evidence and
+observation bundles. They carry category definitions and human decisions,
+preserve opaque evidence references when raw evidence is unavailable, and
+report conflicting decisions from another origin without overwriting them.
+
+The application interface lives in `engineering_preferences.annotation_store`.
+Use `save_category`, `merge_categories`, and `archive_category` for the
+registry. Use `set_annotation`, `get_annotations`, `set_review`, and
+`mark_irrelevant` for human decisions. `filter_evidence` accepts a category ID
+and review status. Category filters match confirmed decisions and follow merge
+redirects.

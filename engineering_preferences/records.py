@@ -25,6 +25,15 @@ CREATE TABLE IF NOT EXISTS person_identities (
     person TEXT NOT NULL, kind TEXT NOT NULL, host TEXT NOT NULL, value TEXT NOT NULL,
     PRIMARY KEY(person, kind, host, value)
 );
+CREATE TABLE IF NOT EXISTS evidence_categories (
+    key TEXT PRIMARY KEY, label TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS evidence_annotations (
+    person TEXT NOT NULL, change_id TEXT NOT NULL, target_id TEXT NOT NULL,
+    category_key TEXT NOT NULL, decision TEXT NOT NULL CHECK(decision IN ('confirmed', 'rejected')),
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY(person, change_id, target_id, category_key)
+);
 CREATE TABLE IF NOT EXISTS dataset_metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
 
@@ -35,6 +44,23 @@ def canonical(value):
 
 def opaque(*parts):
     return hashlib.sha256(canonical(parts).encode("utf-8")).hexdigest()
+
+
+def comment_id(change_id, group, source_id):
+    return opaque("comment", change_id, group, source_id)
+
+
+def discussion_threads(payload):
+    """Group provider comments using the same roots as analysis contexts."""
+    threads = {}
+    for comment in payload.get("inline", []):
+        root = comment.get("thread_id") or comment.get("in_reply_to_id") or comment["id"]
+        threads.setdefault(root, []).append(("inline", comment))
+    for group in ("discussion", "reviews"):
+        for comment in payload.get(group, []):
+            root = comment.get("thread_id") or "general"
+            threads.setdefault(root, []).append((group, comment))
+    return threads
 
 
 def change_record(provider, host, repository, stable_repository, payload):

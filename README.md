@@ -187,6 +187,46 @@ The analysis and generation commands are the same. Local inputs use non-merge
 commits, messages and bounded diffs from local refs. Reports cite commit SHAs.
 PR and MR discussions require the corresponding provider collector.
 
+## Annotate collected evidence
+
+After collecting GitHub or GitLab evidence, start the local annotation workspace:
+
+```sh
+copy-me --config evidence.yml annotate engineer
+```
+
+Open the loopback address printed by the command. Search by repository, change
+number, or title. Open a PR or MR to browse its description, discussion
+threads, individual comments and reviews, and stored file diffs. Annotate the
+thread for a discussion-wide decision or a file diff for implementation
+evidence, including changes with no discussion. A source location can point
+to a particular line range or hunk within that diff.
+
+The database starts with 28 categories. Use **Manage categories** to create,
+rename, edit, archive, or merge them. A merge unifies category filtering and
+keeps the original decisions, including disagreements. Categories are shared
+within a database and decisions are scoped to a profile.
+
+Confirm, reject, or mark each category unreviewed. You can save a note and source
+location with each decision. Labels describe concepts relevant to the evidence.
+An absent label carries no negative judgment. Evidence review is tracked
+separately as unreviewed, partial, complete, or irrelevant. The workspace
+flags decisions and reviews when the underlying source changes. The workflow
+runs without a model. Press Ctrl+C to stop the workspace.
+
+Transfer annotations with a dedicated bundle:
+
+```sh
+copy-me export engineer-annotations --mode annotations --person engineer
+copy-me import /path/to/engineer-annotations --person engineer
+```
+
+The annotation bundle preserves category IDs, decisions, review status,
+provenance, timestamps, and source references. Transfer the evidence bundle as
+well to browse the original material on the receiving machine. Annotation
+bundles carry human-authored definitions, examples, notes, and locations as
+written, so share them as private project data.
+
 ## Local HTML dashboard
 
 Build a dashboard from the observations saved for a configured profile:

@@ -133,7 +133,8 @@ def profile_heading(title, profile_summary, header_art, profile_asset_path, disc
 
 
 def page(title, intro, content, asset_prefix="", profile_summary=None, icon=None,
-         entry_label=None, header_art=None, profile_asset_path="assets/", discussion_scope=None, avatar=None):
+         entry_label=None, header_art=None, profile_asset_path="assets/", discussion_scope=None, avatar=None,
+         site_label="Engineering profile"):
     if profile_summary is None:
         title_block = f'<h1>{text(title)}</h1>'
         if icon:
@@ -151,11 +152,11 @@ def page(title, intro, content, asset_prefix="", profile_summary=None, icon=None
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{text(title)} | Engineering profile</title>
+<title>{text(title)} | {text(site_label)}</title>
 <link rel="stylesheet" href="{text(profile_asset_path if profile_summary is not None else asset_prefix + "assets/")}profile.css"></head>
 <body><header class="site-header"><div class="wrap topline">
 <span class="wordmark"><span aria-hidden="true">▣</span> copy-me</span>
-<small>Engineering profile</small></div></header>
+<small>{text(site_label)}</small></div></header>
 <main class="{layout}">{heading}{content}</main></body></html>
 """
 
@@ -176,10 +177,10 @@ def read_pull(db, repository, number):
     return json.loads(row[0])
 
 
-def render_comment(record, label, highlighted=False):
+def render_comment(record, label, highlighted=False, *, source_label="View on GitHub"):
     account = (record.get("user") or {}).get("login", "Unknown author")
     date = record.get("submitted_at") or record.get("created_at") or ""
-    url = github_link(record.get("html_url"), "View on GitHub")
+    url = github_link(record.get("html_url"), source_label)
     anchor = f' id="comment-{record["id"]}"' if highlighted else ""
     diff = record.get("diff_hunk")
     hunk = f"<details><summary>Original diff context</summary><pre>{text(diff)}</pre></details>" if diff else ""

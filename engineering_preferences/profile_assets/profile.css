@@ -85,6 +85,23 @@ h3 { margin: 0; font-size: 1rem; }
 .analysis-progress progress::-moz-progress-bar {
   background: repeating-linear-gradient(90deg, var(--accent) 0 8px, var(--surface) 8px 10px);
 }
+.annotation-form { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; margin: .75rem 0; }
+.annotation-form label { display: grid; gap: .25rem; }
+.annotation-form input, .annotation-form select, .annotation-form textarea, .annotation-form button {
+  font: inherit;
+  color: var(--text-primary);
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  padding: .3rem .55rem;
+  max-width: 100%;
+}
+.annotation-form button { color: var(--accent); cursor: pointer; }
+.annotation-form :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.annotation-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
+.annotation-results { padding: 0; list-style: none; }
+.annotation-results li { padding: .65rem 0; border-top: 1px solid var(--border-subtle); }
+.annotation-results small { display: block; color: var(--text-secondary); }
+.annotation-decisions { padding-left: 1.25rem; color: var(--accent-warm); }
 a { color: var(--accent); text-underline-offset: .23em; }
 a:hover { color: var(--text-primary); }
 a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }

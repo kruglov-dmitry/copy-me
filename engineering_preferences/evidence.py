@@ -22,10 +22,13 @@ CREATE TABLE IF NOT EXISTS model_cache (
 
 
 def connect(path):
+    from .annotation_store import migrate
+
     path.parent.mkdir(parents=True, exist_ok=True)
     database = sqlite3.connect(path)
     database.executescript(SCHEMA + records.SCHEMA)
     records.backfill(database)
+    migrate(database)
     return database
 
 
@@ -112,10 +115,8 @@ def change_discussions(changes, identities, limit=None):
         evidence = record["payload"]
         pull = evidence["pull"]
         pull_url = pull["html_url"]
-        threads = {}
-        for comment in evidence["inline"]:
-            root = comment.get("thread_id") or comment.get("in_reply_to_id") or comment["id"]
-            threads.setdefault(root, []).append(comment)
+        threads = records.discussion_threads(evidence)
+        general = threads.pop("general", [])
 
         matched_commits = []
         commits = []
@@ -133,18 +134,12 @@ def change_discussions(changes, identities, limit=None):
                     or (revision.get("author") or {}).get("login", "").casefold() in accounts):
                 matched_commits.append(item)
 
-        general = []
-        for comment in evidence["discussion"] + evidence["reviews"]:
-            if comment.get("thread_id"):
-                threads.setdefault(comment["thread_id"], []).append(comment)
-            else:
-                general.append(comment)
         proposed = list(threads.items())
         if general or matched_commits or login(pull).casefold() in accounts:
             proposed.append(("general", general))
         for thread_id, thread in proposed:
             entries = sorted(
-                (comment_context(comment, accounts) for comment in thread),
+                (comment_context(comment, accounts) for _, comment in thread),
                 key=lambda comment: comment["created_at"] or "",
             )
             target = any(entry["selected_person"] and entry["body"].strip() for entry in entries)

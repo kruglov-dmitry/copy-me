@@ -6,7 +6,7 @@ import re
 from .analysis import EXTRACT, SYNTHESIZE, ModelCacheMiss, model_call, validate_items
 from .analysis_progress import AnalysisProgress
 from .evidence import change_discussions
-from .records import all_changes, canonical, opaque, saved_identities, timestamp
+from .records import all_changes, canonical, comment_id, opaque, saved_identities, timestamp
 
 
 PORTABLE_EXTRACT = EXTRACT + """
@@ -45,7 +45,7 @@ def reference_index(changes):
             for item in payload[group]:
                 if not item.get("html_url"):
                     continue
-                identifier = opaque("comment", record["id"], group, item["id"])
+                identifier = comment_id(record["id"], group, item["id"])
                 ref = {**base, "comment": identifier, "comment_id": item["id"], "comment_url": item["html_url"]}
                 by_url[base["url"], item["html_url"]] = ref
                 reports[identifier] = ref

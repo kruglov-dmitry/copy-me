@@ -256,6 +256,8 @@ def main(argv=None):
     collection.add_argument("--workers", type=positive, default=1, help="Concurrent PR collectors")
     collection.add_argument("--max-commits", type=positive, help="Limit commits per local repository")
     collection.add_argument("--person", help="Limit local collection to this person's author emails")
+    annotation = commands.add_parser("annotate", help="Browse and annotate collected evidence locally")
+    annotation.add_argument("person", help="Profile key under people")
     analysis = commands.add_parser("analyze", help="Extract and consolidate observations")
     analysis.add_argument("person")
     analysis.add_argument("--limit", type=positive, default=75)
@@ -266,7 +268,7 @@ def main(argv=None):
     generation.add_argument("--skills-dir", type=Path)
     exporting = commands.add_parser("export", help="Write a portable dataset bundle")
     exporting.add_argument("destination", type=Path)
-    exporting.add_argument("--mode", choices=("evidence", "observations"), required=True)
+    exporting.add_argument("--mode", choices=("evidence", "observations", "annotations"), required=True)
     exporting.add_argument("--person")
     exporting.add_argument("--include-source-metadata", action="store_true")
     importing = commands.add_parser("import", help="Merge a portable dataset bundle into SQLite")
@@ -312,6 +314,12 @@ def main(argv=None):
             return 0
         config = load_config(args.config)
         database_path = args.config.parent / config.get("database", "evidence.sqlite3")
+        if args.command == "annotate":
+            from .annotations import run
+
+            person_config(config, args.person)
+            run(database_path, args.person)
+            return 0
         with closing(connect(database_path)) as database:
             if args.command == "export":
                 configured = person_config(config, args.person) if args.person else {}
