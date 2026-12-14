@@ -1,147 +1,497 @@
 {
-  "person": "Mara Reed",
-  "repositories": {
-    "sample/parcel-router": "Parcel routing and delivery jobs",
-    "sample/dispatch-console": "Dispatch and carrier operations"
-  },
-  "changes": [
-    {
-      "repository": "sample/parcel-router",
-      "number": 12,
-      "date": "2025-02-05",
-      "title": "Handle retries for a single carrier",
-      "description": "The carrier occasionally rejects a request during a rate-limit window. The patch adds a retry policy and a common interface intended for future adapters.",
-      "review": "We only have one retry policy today. Could we keep it beside this adapter and extract it when another carrier needs the same rules?",
-      "reply": "Kept the policy in this adapter. The next carrier will give us a real comparison."
-    },
-    {
-      "repository": "sample/parcel-router",
-      "number": 18,
-      "date": "2025-03-19",
-      "title": "Separate carrier responses from routing decisions",
-      "description": "Carrier responses currently reach the route selector as provider-specific objects. A failed parse can leave a parcel with no assigned route.",
-      "review": "Normalize the carrier response at the edge. Keep provider quirks in the adapter so the route selector receives a known set of outcomes.",
-      "reply": "The adapter now owns normalization. The route selector handles available, delayed, and unavailable routes."
-    },
-    {
-      "repository": "sample/parcel-router",
-      "number": 23,
-      "date": "2025-04-04",
-      "title": "Prevent duplicate dispatch after a timeout",
-      "description": "The carrier may accept a dispatch before the caller sees a timeout. Blindly retrying can book the same parcel twice.",
-      "review": "Treat the timeout as an unknown outcome. Reuse the dispatch key and check the recorded result before another attempt. Add a test where the first request lands and the response is lost.",
-      "reply": "Added the late-response regression case and kept the original key on every retry."
-    },
-    {
-      "repository": "sample/dispatch-console",
-      "number": 7,
-      "date": "2025-05-15",
-      "title": "Make carrier eligibility rules readable",
-      "description": "The console decides which carriers can take a parcel from its size, destination, and service tier.",
-      "review": "Group the checks by the decision they explain. Keep each reason visible where it is used. A common helper is worth it once two callers share the exact same rule.",
-      "reply": "The eligibility checks now read in decision order and report a reason for each rejected carrier."
-    },
-    {
-      "repository": "sample/dispatch-console",
-      "number": 11,
-      "date": "2025-06-11",
-      "title": "Roll out the revised dispatch screen",
-      "description": "The revised screen changes dispatch ordering. The old screen can stay available while operators try the new one.",
-      "review": "Start with one dispatch queue. Record when we would roll back, and give the flag an expiry. If we keep both paths open for weeks we will be testing two systems.",
-      "reply": "Started with one queue, agreed on a rollback threshold, and scheduled removal of the old path."
-    },
-    {
-      "repository": "sample/dispatch-console",
-      "number": 16,
-      "date": "2025-07-08",
-      "title": "Choose a queue refresh interval",
-      "description": "The change proposes refreshing the dispatch queue every second so operators see edits sooner.",
-      "review": "Right now we are guessing which delay matters. Measure the age of the rows operators act on, then try the shorter interval for one queue. Include the extra request volume in the decision.",
-      "reply": "Added a small sampling run before changing the default."
-    }
-  ],
+  "person": "Dmitry Kruglov",
   "principles": [
     {
-      "category": "reuse",
-      "title": "Let a second use shape the abstraction",
-      "description": "Keep a rule close to its first caller until another case shows what they genuinely share.",
-      "rationale": "An interface built around an imagined second use can hide details needed to handle the first one correctly.",
-      "applicability": "New adapters and helpers whose second use is still hypothetical.",
-      "exceptions": "An existing protocol or security boundary can justify an interface up front.",
-      "guidance": "Identify the shared behavior before extracting a helper. Keep provider-specific constraints visible.",
-      "references": [12, 7],
-      "observation": "Mara asked to keep retry logic in the sole carrier adapter and deferred a common eligibility helper until the rules actually matched."
-    },
-    {
-      "category": "architecture",
-      "title": "Normalize provider quirks at the boundary",
-      "description": "Translate external responses into a small set of outcomes before they reach routing decisions.",
-      "rationale": "A stable boundary lets domain code describe a routing decision in its own terms and gives failures a place to land.",
-      "applicability": "Integrations with different status codes or response shapes.",
-      "exceptions": "A direct representation can be appropriate for a short diagnostic tool.",
-      "guidance": "Name the outcomes the caller needs and test the adapter mapping for each provider.",
-      "references": [18],
-      "observation": "Mara moved parsing and provider-specific status handling out of the route selector."
-    },
-    {
-      "category": "testing",
-      "title": "Test the outcome that made the bug possible",
-      "description": "Reproduce the sequence that causes duplicate dispatch: a successful external write followed by a lost response.",
-      "rationale": "An ordinary retry test can pass while booking a parcel twice in production.",
-      "applicability": "Retries and failure paths around external writes.",
-      "exceptions": "A focused unit test is enough when the failure is entirely local.",
-      "guidance": "Capture the state before and after the ambiguous response and assert the resulting dispatch count.",
-      "references": [23],
-      "observation": "Mara asked for a regression test where the carrier accepts the dispatch and its response is lost.",
-      "procedure": [
-        "Identify the external write and the failure that can hide its outcome.",
-        "Simulate the provider accepting the write before the caller times out.",
-        "Retry using the same operation key and assert that the provider sees one logical dispatch."
+      "title": "Keep changes small enough for a thorough review",
+      "principle": "Split changes that introduce several independently reviewable concerns.",
+      "classification": "Explicit",
+      "rationale": "A plausible implementation can still be too broad for a thorough review. Separating cache infrastructure, schema changes, endpoint migration, and feature behavior makes each decision easier to inspect.",
+      "applicability": "Use when a PR combines changes with distinct responsibilities or dependencies.",
+      "exceptions": "An anonymized change favored merging for progress if breaking API changes were communicated. A frontend review similarly favored merging a large change that already delivered benefits, with follow-up work explicitly identified. The 200-line target was proposed in an Android review and reflects that team's review context.",
+      "guidance": "Identify independent changes, propose an order for reviewing them, and call out any compatibility impact before merging.",
+      "category": "delivery",
+      "anonymous_evidence": [
+        [
+          "Repository 01",
+          "Change 07"
+        ],
+        [
+          "Repository 01",
+          "Change 11"
+        ],
+        [
+          "Repository 01",
+          "Change 13"
+        ],
+        [
+          "Repository 02",
+          "Change 01"
+        ],
+        [
+          "Repository 02",
+          "Change 14"
+        ],
+        [
+          "Repository 03",
+          "Change 01"
+        ],
+        [
+          "Repository 07",
+          "Change 01"
+        ],
+        [
+          "Repository 08",
+          "Change 03"
+        ]
       ]
     },
     {
+      "title": "Reuse existing concepts and configuration where they fit",
+      "principle": "Check for an existing operation, model, or configuration value before introducing a parallel one.",
+      "classification": "Inferred from repeated review questions",
+      "rationale": "Duplicates create multiple places to maintain the same behavior and may obscure which representation is authoritative.",
+      "applicability": "Use when adding a helper, derived variable, fixture, or configuration entry.",
+      "exceptions": "An anonymized change accepts limited duplication of a ZIP code and its reference to keep the diff small and simplify client payloads. The review also identifies the invariant that client and server IDs must stay aligned. Equal constant values can represent different concepts and warrant separate names.",
+      "guidance": "Find the closest existing implementation and compare its semantics with the proposal. Explain any mismatch that warrants a new concept. For derived state, identify which source owns it and what happens if copies diverge.",
+      "category": "reuse",
+      "anonymous_evidence": [
+        [
+          "Repository 01",
+          "Change 01"
+        ],
+        [
+          "Repository 01",
+          "Change 12"
+        ],
+        [
+          "Repository 02",
+          "Change 02"
+        ],
+        [
+          "Repository 02",
+          "Change 03"
+        ],
+        [
+          "Repository 02",
+          "Change 09"
+        ],
+        [
+          "Repository 02",
+          "Change 16"
+        ],
+        [
+          "Repository 02",
+          "Change 18"
+        ],
+        [
+          "Repository 03",
+          "Change 01"
+        ],
+        [
+          "Repository 04",
+          "Change 05"
+        ],
+        [
+          "Repository 04",
+          "Change 07"
+        ],
+        [
+          "Repository 05",
+          "Change 06"
+        ],
+        [
+          "Repository 06",
+          "Change 03"
+        ],
+        [
+          "Repository 07",
+          "Change 02"
+        ],
+        [
+          "Repository 08",
+          "Change 02"
+        ]
+      ]
+    },
+    {
+      "title": "Test the behavior changed by the PR",
+      "principle": "Extend tests to cover changed logic and show how to run operational code in its intended environment.",
+      "classification": "Explicit",
+      "rationale": "Existing tests can miss new behavior. A runnable example can verify that the intended dependencies and configuration are actually picked up.",
+      "applicability": "Use when behavior changes or when a script depends on a specific runtime environment.",
+      "exceptions": "The Docker example addresses a particular operational script. The evidence supports choosing verification that fits the risk.",
+      "guidance": "Name the new behavior a test should prove. Give each scenario a clear name and verify it can run on its own. Wait for the observable asynchronous event. For an operational script, include the invocation and the observable result that confirms it ran correctly. For test doubles, state which real boundary is exercised and which responses are simulated. For visible UI changes, show the result on a device or emulator when that helps compare it with the design.",
+      "category": "testing",
+      "anonymous_evidence": [
+        [
+          "Repository 01",
+          "Change 02"
+        ],
+        [
+          "Repository 01",
+          "Change 14"
+        ],
+        [
+          "Repository 01",
+          "Change 16"
+        ],
+        [
+          "Repository 02",
+          "Change 05"
+        ],
+        [
+          "Repository 02",
+          "Change 17"
+        ],
+        [
+          "Repository 03",
+          "Change 06"
+        ],
+        [
+          "Repository 04",
+          "Change 10"
+        ],
+        [
+          "Repository 05",
+          "Change 05"
+        ],
+        [
+          "Repository 06",
+          "Change 02"
+        ],
+        [
+          "Repository 07",
+          "Change 02"
+        ],
+        [
+          "Repository 08",
+          "Change 01"
+        ]
+      ]
+    },
+    {
+      "title": "Trace less common paths to their concrete outcomes",
+      "principle": "Follow the state and side effects through cancellation, retries, and alternate business paths.",
+      "classification": "Inferred from repeated review questions",
+      "rationale": "The happy path can hide invalid stored state, runtime errors, and incorrect financial outcomes.",
+      "applicability": "Use when a change mutates shared state, affects lifecycle transitions, or calculates payments.",
+      "exceptions": "The examples establish specific failure questions. The right outcome still depends on the product rule and implementation.",
+      "guidance": "Enumerate alternative paths, state the expected persisted value or side effect for each, and test the ones with material consequences.",
       "category": "correctness",
-      "title": "Treat a write timeout as an unknown outcome",
-      "description": "Keep the original dispatch key and reconcile the outcome before creating another booking.",
-      "rationale": "A failed response and a failed operation have different consequences for the parcel.",
-      "applicability": "Booking, billing, and other writes where duplicate effects matter.",
-      "exceptions": "A confirmed rejection can be handled directly using the provider's error contract.",
-      "guidance": "Follow each uncertain write to a concrete recovery state and document who owns reconciliation.",
-      "references": [23],
-      "observation": "Mara required preserving the dispatch key across a timeout and checking the recorded result."
+      "anonymous_evidence": [
+        [
+          "Repository 01",
+          "Change 09"
+        ],
+        [
+          "Repository 01",
+          "Change 13"
+        ],
+        [
+          "Repository 02",
+          "Change 06"
+        ],
+        [
+          "Repository 02",
+          "Change 12"
+        ],
+        [
+          "Repository 02",
+          "Change 15"
+        ],
+        [
+          "Repository 03",
+          "Change 04"
+        ],
+        [
+          "Repository 04",
+          "Change 03"
+        ],
+        [
+          "Repository 04",
+          "Change 11"
+        ],
+        [
+          "Repository 05",
+          "Change 04"
+        ],
+        [
+          "Repository 06",
+          "Change 04"
+        ],
+        [
+          "Repository 07",
+          "Change 03"
+        ],
+        [
+          "Repository 08",
+          "Change 03"
+        ],
+        [
+          "Repository 08",
+          "Change 05"
+        ]
+      ]
     },
     {
+      "title": "Check the effect on existing clients and deployments",
+      "principle": "Consider existing clients and existing data alongside a fresh installation.",
+      "classification": "Inferred from compatibility and rollout discussions",
+      "rationale": "A migration that behaves correctly on a clean test database can be skipped in an existing deployment. A schema change can also alter an API used by existing clients.",
+      "applicability": "Use for migrations, schema edits, and changes with downtime or data-loss risk.",
+      "exceptions": "In an anonymized change, a short outage was acceptable in context. The decision depended on expected data preservation, available snapshots, and maintainer input.",
+      "guidance": "Check an upgrade from deployed state, identify client-visible changes, and record the recovery options and acceptable downtime.",
+      "category": "compatibility",
+      "anonymous_evidence": [
+        [
+          "Repository 01",
+          "Change 08"
+        ],
+        [
+          "Repository 02",
+          "Change 04"
+        ],
+        [
+          "Repository 02",
+          "Change 07"
+        ],
+        [
+          "Repository 02",
+          "Change 08"
+        ],
+        [
+          "Repository 03",
+          "Change 03"
+        ],
+        [
+          "Repository 04",
+          "Change 04"
+        ],
+        [
+          "Repository 04",
+          "Change 06"
+        ],
+        [
+          "Repository 05",
+          "Change 02"
+        ],
+        [
+          "Repository 06",
+          "Change 08"
+        ]
+      ]
+    },
+    {
+      "title": "Match the investment to the immediate need",
+      "principle": "Keep prototypes and narrow fixes proportional to their current purpose. Capture broader investigation separately when it has value.",
+      "classification": "Explicit",
+      "rationale": "Speculative work consumes time that may be better spent validating the product or shipping the immediate change.",
+      "applicability": "Use for prototypes or when extra work addresses a narrow edge of the current scope.",
+      "exceptions": "The evidence concerns bounded use cases. Reassess the trade-off as the impact, lifespan, or operational need grows. Defer refactoring when it increases regression risk and available tests cannot detect the likely failures.",
+      "guidance": "Identify the smallest change that serves the current goal. Record a follow-up when deferred work has a clear question to answer.",
+      "category": "scope",
+      "anonymous_evidence": [
+        [
+          "Repository 01",
+          "Change 03"
+        ],
+        [
+          "Repository 01",
+          "Change 10"
+        ],
+        [
+          "Repository 02",
+          "Change 01"
+        ],
+        [
+          "Repository 02",
+          "Change 10"
+        ],
+        [
+          "Repository 02",
+          "Change 19"
+        ],
+        [
+          "Repository 08",
+          "Change 06"
+        ]
+      ]
+    },
+    {
+      "title": "Make operational changes understandable to the team",
+      "principle": "Document how operational changes are used and invite the people affected to ask questions.",
+      "classification": "Inferred from requests for documentation and feedback",
+      "rationale": "A change is easier to operate when the reader knows what it does, when it applies, and how to run or interpret it.",
+      "applicability": "Use for scripts, runbooks, log formats, and other changes that affect another person's workflow.",
+      "exceptions": "The examples support targeted communication. The needed detail varies with the workflow and audience.",
+      "guidance": "Add the missing what, when, or how to the runbook. Notify the affected team and invite questions on unfamiliar behavior.",
+      "category": "operations",
+      "anonymous_evidence": [
+        [
+          "Repository 02",
+          "Change 11"
+        ],
+        [
+          "Repository 02",
+          "Change 20"
+        ],
+        [
+          "Repository 04",
+          "Change 01"
+        ],
+        [
+          "Repository 05",
+          "Change 03"
+        ],
+        [
+          "Repository 06",
+          "Change 06"
+        ],
+        [
+          "Repository 08",
+          "Change 07"
+        ]
+      ]
+    },
+    {
+      "title": "Make intent visible in names and control flow",
+      "principle": "Name values and operations for the behavior they represent, and make important branches easy to read.",
+      "classification": "Inferred from repeated review comments",
+      "rationale": "Readers can reason about changes and diagnose failures more quickly when names describe intent and intermediate steps are visible.",
+      "applicability": "Use when a name could describe several states, a calculation is difficult to follow, or a pipeline has several similar jobs.",
+      "exceptions": "The suggested edit should clarify a real ambiguity. In one frontend review, a broader readability change was deferred to a separate ticket.",
+      "guidance": "Identify what the value, operation, or job means to its reader. Rename misleading terms, expose significant intermediate steps, and extract a helper when a clear name explains the operation. Use scope to decide how much context a name needs. Add a short local explanation for meaningful numeric adjustments whose purpose is otherwise unclear.",
       "category": "readability",
-      "title": "Keep the reason for a decision beside the rule",
-      "description": "Group carrier checks by the decision they explain and make rejected outcomes legible.",
-      "rationale": "A maintainer can change a rule more safely when the user-facing reason and constraint are visible together.",
-      "applicability": "Business eligibility rules that operators investigate or override.",
-      "exceptions": "Mechanical validation can be shared when callers rely on an identical contract.",
-      "guidance": "Organize checks in decision order and record what each failure means.",
-      "references": [7],
-      "observation": "Mara asked to order checks around the decision and expose reasons for rejected carriers."
+      "anonymous_evidence": [
+        [
+          "Repository 01",
+          "Change 04"
+        ],
+        [
+          "Repository 01",
+          "Change 05"
+        ],
+        [
+          "Repository 01",
+          "Change 06"
+        ],
+        [
+          "Repository 01",
+          "Change 15"
+        ],
+        [
+          "Repository 02",
+          "Change 13"
+        ],
+        [
+          "Repository 03",
+          "Change 05"
+        ],
+        [
+          "Repository 04",
+          "Change 09"
+        ],
+        [
+          "Repository 04",
+          "Change 11"
+        ],
+        [
+          "Repository 05",
+          "Change 01"
+        ],
+        [
+          "Repository 07",
+          "Change 04"
+        ],
+        [
+          "Repository 08",
+          "Change 04"
+        ]
+      ]
     },
     {
-      "category": "delivery",
-      "title": "Give rollout switches an expiry",
-      "description": "Start with one queue, name a rollback threshold, and arrange removal of the old route.",
-      "rationale": "A reversible rollout lowers risk at deployment while an expiry limits the cost of operating two implementations.",
-      "applicability": "User-facing changes that can be enabled for an isolated group.",
-      "exceptions": "A security fix may need a faster rollout and a different recovery path.",
-      "guidance": "Name the pilot scope, rollback signal, and switch removal date in the change.",
-      "references": [11, 16],
-      "observation": "Mara paired a scoped rollout with a rollback threshold and flag expiry."
-    },
-    {
+      "title": "Keep the evidence behind scores and estimates visible",
+      "principle": "Evaluate a score or model estimate alongside the observations, sampling assumptions, and experiments that produced it.",
+      "classification": "Inferred from search and modeling reviews",
+      "rationale": "Identical scores can carry different weight when sample counts differ. Repeated or unrepresentative samples can make an estimate look better supported than it is.",
+      "applicability": "Use for ranking, recommendations, aggregate scores, and model parameter selection.",
+      "exceptions": "The cited discussions identify uncertainties and ask for evidence. They leave the appropriate weighting, sample size, and evaluation method open.",
+      "guidance": "Keep sample counts with aggregates. Check whether a sampling step will repeat the same subjects. Ask what experiment and dataset support chosen parameters.",
       "category": "evidence",
-      "title": "Measure the delay that changes an operator's decision",
-      "description": "Sample how old acted-on rows are and measure request cost before raising the refresh rate.",
-      "rationale": "A more frequent render can look faster while the delays operators experience stay the same.",
-      "applicability": "Performance changes that trade system load for uncertain user benefit.",
-      "exceptions": "An established incident can justify a reversible mitigation while measurement catches up.",
-      "guidance": "Measure the relevant outcome and its operating cost on a small slice before changing defaults.",
-      "references": [16],
-      "observation": "Mara asked to measure the age of the rows operators acted on and compare the extra requests."
+      "anonymous_evidence": [
+        [
+          "Repository 03",
+          "Change 02"
+        ],
+        [
+          "Repository 04",
+          "Change 02"
+        ],
+        [
+          "Repository 04",
+          "Change 05"
+        ],
+        [
+          "Repository 04",
+          "Change 08"
+        ]
+      ]
+    },
+    {
+      "title": "Keep processing, visualization, and mutable state separate",
+      "principle": "Keep optional presentation behavior outside the core processing path and place changing state with its owner.",
+      "classification": "Inferred from repeated review comments",
+      "rationale": "An optional feature is easier to enable, test, or replace when core processing does not depend on it. Hidden mutations make an object's ownership hard to reason about.",
+      "applicability": "Use for pipelines with diagnostics or visualization, and APIs that receive reusable configuration or inputs.",
+      "exceptions": "Debug drawing can be exposed through its own operation when callers need it. The cited constructor feedback concerns unexpected mutation of a caller-provided object.",
+      "guidance": "Separate display and debug operations from core processing. Identify who owns each mutable value and make changes through that owner.",
+      "category": "architecture",
+      "anonymous_evidence": [
+        [
+          "Repository 05",
+          "Change 07"
+        ],
+        [
+          "Repository 06",
+          "Change 05"
+        ],
+        [
+          "Repository 06",
+          "Change 07"
+        ],
+        [
+          "Repository 07",
+          "Change 04"
+        ],
+        [
+          "Repository 08",
+          "Change 03"
+        ]
+      ]
+    },
+    {
+      "title": "Optimize according to where work is repeated or time is spent",
+      "principle": "Tie performance work to the slow part of the end-to-end path or to demonstrably redundant work.",
+      "classification": "Inferred from repeated performance reviews",
+      "rationale": "A large speedup in a negligible stage may have little user-visible effect. Repeating invariant work for every frame or processing rows that will be discarded can create avoidable cost.",
+      "applicability": "Use when reviewing per-frame computation, query stages, and optimizations that make code harder to read.",
+      "exceptions": "The cited comments propose optimizations and question assumptions. They do not establish measured speedups.",
+      "guidance": "Measure where time goes before accepting extra complexity. Move invariant calculations out of repeated paths, or filter candidates before costly work when the result remains equivalent.",
+      "category": "performance",
+      "anonymous_evidence": [
+        [
+          "Repository 03",
+          "Change 02"
+        ],
+        [
+          "Repository 05",
+          "Change 04"
+        ],
+        [
+          "Repository 06",
+          "Change 01"
+        ]
+      ]
     }
   ]
 }

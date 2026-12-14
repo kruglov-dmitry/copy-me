@@ -96,8 +96,9 @@ def export(db, folder, person, analysis=None, *, principles=None):
             shared = sorted(left & right)
             theme = THEMES.get(frozenset((category["category"], categories[j]["category"])))
             if shared or theme:
-                citations = ", ".join(f"{repository} #{number}" for repository, number in shared)
-                reason = " ".join(part for part in (theme, f"Shared PRs: {citations}." if shared else "") if part)
+                citations = ", ".join(f"{repository} #{number}" if isinstance(number, int)
+                                      else f"{repository} · {number}" for repository, number in shared)
+                reason = " ".join(part for part in (theme, f"Shared changes: {citations}." if shared else "") if part)
                 relationships.append({"source": i, "target": j, "reason": reason, "shared_prs": shared})
 
     copy_profile_assets(folder)

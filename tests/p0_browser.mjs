@@ -53,7 +53,8 @@ try {
       browserErrors.push(`${message.params.response.status} ${message.params.response.url}`);
     }
     if (website && message.method === "Log.entryAdded" && message.params.entry.level === "error") {
-      browserErrors.push(message.params.entry.text);
+      const {url, text} = message.params.entry;
+      browserErrors.push(url ? `${url}: ${text}` : text);
     }
   });
   const cdp = (method, params = {}) => new Promise((resolve, reject) => {
@@ -96,13 +97,13 @@ try {
       await cdp("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor:1, mobile:false});
       await cdp("Page.navigate", {url});
       await wait(`innerWidth === ${width} && document.querySelector(".hero-art img")?.naturalWidth
-        && document.fonts.status === "loaded"`);
+        && document.fonts.status === "loaded" && document.querySelector("iframe").contentDocument?.querySelector(".skill-card")`);
       await js("document.querySelector('.hero-art img').decode().then(() => true)");
       assert(await js("document.documentElement.scrollWidth <= innerWidth"), "Landing overflow at " + width);
       assert(await js("document.querySelector('.hero .primary').getBoundingClientRect().bottom < innerHeight"));
       await capture("landing-" + size);
       await navigate(".hero .primary");
-      await wait(`location.pathname.endsWith('/demo/') && document.querySelectorAll('.skill-card').length === 7
+      await wait(`location.pathname.endsWith('/demo/') && document.querySelectorAll('.skill-card').length === 11
         && document.querySelector('.profile-header-art')?.naturalWidth && document.fonts.status === "loaded"`);
       await js("document.querySelector('.profile-header-art').decode().then(() => true)");
       assert(await js("document.documentElement.scrollWidth <= innerWidth"), "Demo overflow at " + width);
@@ -110,15 +111,16 @@ try {
     }
     await navigate(".skill-card");
     await wait("location.pathname.endsWith('principle-1.html')");
-    await navigate("#entry-evidence + .evidence-block a");
-    await wait("location.pathname.includes('/evidence/records/') && location.hash.startsWith('#comment-')");
+    assert(await js("document.querySelector('.evidence-block').innerText.includes('Repository ')"));
+    assert.equal(await js("document.querySelectorAll('.evidence-block a').length"), 0);
     await navigate(".breadcrumb a");
     await wait("location.pathname.endsWith('/demo/index.html')");
     await navigate("a[href='universe/index.html']");
-    await wait("document.querySelectorAll('#nodes [role=button]').length === 7");
+    await wait("document.querySelectorAll('#nodes [role=button]').length === 11");
     assert(await js("document.documentElement.scrollWidth <= innerWidth"), "Universe overflow");
     await js("document.querySelector('#nodes [role=button]').dispatchEvent(new MouseEvent('click',{bubbles:true}))");
-    await wait("document.querySelector('#detail a[href*=\"evidence/records\"]')");
+    await wait("document.querySelector('#detail').innerText.includes('Repository ')");
+    assert.equal(await js("document.querySelectorAll('#detail a[href]').length"), 0);
     await capture("universe-mobile");
     await cdp("Emulation.setDeviceMetricsOverride", {width:1440,height:900,deviceScaleFactor:1,mobile:false});
     await wait("innerWidth === 1440");
@@ -134,7 +136,7 @@ try {
     await wait("document.querySelector('[data-copy=hero-command]').textContent === 'Copied'");
     assert.equal(await js("navigator.clipboard.readText()"), "uvx copy-me-ai --help");
     assert.deepEqual(browserErrors, []);
-    console.log("Chrome passed website layouts at 1440, 768 and 390px, demo navigation, citations, Universe selection, clipboard, and asset loading.");
+    console.log("Chrome passed website layouts at 1440, 768 and 390px, demo navigation, anonymized citations, Universe selection, clipboard, and asset loading.");
   } else if (process.env.P0_LANDING) {
     const root = new URL("/",url).href;
     await cdp("Page.navigate", {url:root});

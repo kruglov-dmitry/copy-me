@@ -156,7 +156,8 @@ function select(index) {
   panel.append(html("h3", "Supporting evidence"));
   for (const ref of category.principle.evidence) {
     const details = html("details");
-    details.append(html("summary", `${ref.repository} #${ref.pr}`));
+    const separator = typeof ref.pr === "number" ? " #" : " · ";
+    details.append(html("summary", `${ref.repository}${separator}${ref.pr}`));
     if (ref.note) details.append(html("p", ref.note));
     if (ref.body) details.append(html("blockquote", ref.body));
     const links = html("p");

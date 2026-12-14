@@ -1,6 +1,6 @@
 # Product website
 
-Build the landing page and synthetic engineering profile from a checkout.
+Build the landing page and anonymized engineering profile from a checkout.
 
 ```sh
 uv run --locked --no-dev python scripts/build_website.py
@@ -13,27 +13,24 @@ The build replaces its own output under `build/copy-me/`.
 
 ## Demo content
 
-[The fixture](../examples/website_demo/profile.json) describes Mara Reed, a
-fictional engineer working on parcel routing and dispatch. It contains six
-authored review discussions and seven authored observations and principles.
-It represents decisions about abstraction, boundaries, testing, handling
-uncertain writes, readability, rollout and measurement. One principle includes
-a repeatable procedure so visitors can open a generated skill file.
+[The public fixture](../examples/website_demo/profile.json) includes Dmitry
+Kruglov’s 11 published engineering principles. Evidence citations use
+repository and change aliases only. The fixture contains no original URLs,
+provider IDs, dates, source code, or review excerpts.
 
-The builder inserts only these records into an in-memory SQLite database.
-It calls the production dashboard, Universe, Markdown profile, and skill
-renderers. It adds a synthetic-demo banner and a site return link to the
-rendered HTML. The static demo exposes principle cards, supporting evidence,
-analysis notes, the map and its node details, and one example skill. Live
-collection, model analysis and the annotation workspace require the local CLI.
+The builder calls the production dashboard and Universe renderers with the
+anonymized fixture. It uses an empty in-memory SQLite connection so that
+local evidence is never read. The demo exposes principle cards, anonymized
+citations, and interactive map nodes. The local CLI provides source review,
+collection, and model analysis.
 
 ## Validation
 
 The build checks relative links and anchors under `/copy-me/`, local assets,
-Universe evidence references, fixture counts, and the public artifact
+Universe citation aliases, fixture counts, and the public artifact
 allowlist. It scans generated text for known credential markers and rejects
 unexpected paths, symlinks, and external hosts. The build leaves out local data,
-configuration, raw fixtures and the annotation script.
+configuration, original evidence and the annotation script.
 
 For the Chrome test, keep the local preview server running, then run:
 
@@ -46,7 +43,7 @@ node tests/p0_browser.mjs
 
 Use Node.js 22 or later. On Linux set `CHROME_BIN` to the installed Chrome executable. The test checks
 desktop, tablet, and mobile layouts, clipboard copying, navigation,
-evidence anchors, map selections, and browser resource and JavaScript errors.
+anonymized citations, map selections, and browser resource and JavaScript errors.
 Omit `P0_WEBSITE_SCREENSHOTS` to run without writing screenshots.
 
 ## Deployment

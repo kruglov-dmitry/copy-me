@@ -427,7 +427,7 @@ def build(db, repository, folder, person, analysis=None, header_theme="auto", *,
         links.extend(f"<li>{text(label)} · {text(change)}</li>" for label, change in anonymous)
         pr_count = len({(source, number) for source, number, _ in seen}) + len(anonymous)
         citation_label = (
-            ("change" if pr_count == 1 else "changes") if anonymize_repos
+            ("change" if pr_count == 1 else "changes") if anonymize_repos or anonymous
             else ("PR" if pr_count == 1 else "PRs")
         )
         citation = (
@@ -448,7 +448,7 @@ def build(db, repository, folder, person, analysis=None, header_theme="auto", *,
         evidence_list = (
             f'<ul>{"".join(links)}</ul>' if links else '<p>No evidence citations available.</p>'
         )
-        evidence_label = "Anonymized citations" if anonymize_repos else "Original review discussions"
+        evidence_label = "Anonymized citations" if anonymize_repos or anonymous else "Original review discussions"
         detail_pages[filename] = page(
             title,
             '<p class="breadcrumb"><a href="../index.html">← Engineering profile</a></p>',
@@ -489,6 +489,9 @@ def build(db, repository, folder, person, analysis=None, header_theme="auto", *,
         f'<li>{github_link(f"https://github.com/{source}", source)}</li>' for source in sources
     )
     coverage = (analysis or {}).get("coverage")
+    if anonymous_sources is None and not references:
+        anonymous_sources = sorted({alias for item in principles
+                                    for alias, _ in item.get("anonymous_evidence", [])}) or None
     if anonymous_sources is not None:
         sources = anonymous_sources
         repository_items = "".join(f"<li>{text(source)}</li>" for source in sources)
